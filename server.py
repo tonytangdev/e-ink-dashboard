@@ -6,6 +6,7 @@ Dashboard e-ink pour Kindle Paperwhite 4 (paysage 1448 x 1072, gris 8 bits).
 - POST /api/data     -> remplace les données (envoyé par la page d'édition)
 - GET  /api/display  -> route compatible TRMNL, pour le plugin TRMNL de KOReader
 - GET  /dash.png     -> image toute fraîche, pour kindle-dash (dossier kindle/)
+                        ?batterie=54 : niveau de la Kindle, affiché en bas de l'écran
 - GET  /kindle.png   -> l'image du dashboard
 - GET  /preview      -> la page HTML du dashboard (pour régler le design)
 - POST /api/sante    -> poids, pas, distance envoyés par l'appli HC Webhook (Health Connect)
@@ -67,18 +68,18 @@ def page_html():
     now = datetime.now(ZoneInfo(TZ))
     if MOCK:
         return build_html(meteo.mock_forecast(now.date()), donnees.mock(now.date()), now,
-                          sante.mock(now.date()))
+                          sante.mock(now.date()), batterie=64)
     try:
         prev = meteo.fetch_forecast()
     except Exception as err:  # la météo en panne ne doit pas cacher les tâches
         print(f"Météo indisponible : {err}", file=sys.stderr)
         prev = None
     try:
-        sport = sante.charger(now.date())
+        sport = sante.charger(now.date()) if sante.CLE else None
     except Exception as err:  # la santé en panne ne doit rien cacher non plus
         print(f"Santé indisponible : {err}", file=sys.stderr)
         sport = None
-    return build_html(prev, donnees.charger(), now, sport)
+    return build_html(prev, donnees.charger(), now, sport, batterie=_cache["batterie"])
 
 
 def apercu_rrule(texte, debut):
@@ -139,7 +140,14 @@ def fichier_statique(nom):
         return f.read(), TYPES.get(os.path.splitext(nom)[1], "application/octet-stream")
 
 
-_cache = {"png": None}
+_cache = {"png": None, "batterie": None}  # batterie : % envoyé par la Kindle
+
+
+def noter_batterie(path):
+    """/dash.png?batterie=54 : kindle-dash envoie son niveau de batterie."""
+    val = parse_qs(urlparse(path).query).get("batterie", [""])[0]
+    if val.isdigit() and 0 <= int(val) <= 100:
+        _cache["batterie"] = int(val)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -169,6 +177,7 @@ class Handler(BaseHTTPRequestHandler):
                     "refresh_rate": next_refresh_seconds(),
                 })
             elif self.path.startswith("/dash.png"):
+                noter_batterie(self.path)
                 # kindle-dash (dossier kindle/) : une requête = une image neuve.
                 _cache["png"] = render_png(page_html())
                 self._send(_cache["png"], "image/png")

@@ -159,8 +159,12 @@ def _milliers(n):
 
 def _bloc_activite(act, today):
     """Pas et km d'aujourd'hui + barres des pas sur 7 jours. act = [(date, pas, km)]."""
-    if not act:
-        return ""
+    if not act:  # rien reçu pour l'instant : on le dit plutôt que d'afficher 0
+        return """<div class="activite">
+      <h2 class="sub">Activité</h2>
+      <div class="vide">Aucun pas reçu</div>
+      <div class="pquand">depuis Health Connect</div>
+    </div>"""
     _, pas_auj, km_auj = act[-1]
     passes = [p for _, p, _ in act[:-1] if p > 0]  # jours complets, avec des données
     moy = sum(passes) / len(passes) if passes else None
@@ -209,10 +213,24 @@ document.querySelectorAll('[data-fit]').forEach(box => {
 """
 
 
-def build_html(meteo, data, now, sante=None):
-    sante = sante or {}
+def _batterie(niveau):
+    """Petite pile + pourcentage ; « à recharger » sous 15 %."""
+    if niveau is None:
+        return ""
+    plein = round(34 * niveau / 100)
+    pile = (f'<svg class="pile" width="44" height="22" viewBox="0 0 44 22">'
+            f'<rect x="1.5" y="1.5" width="38" height="19" fill="#fff" stroke="#000" stroke-width="3"/>'
+            f'<rect x="40" y="7" width="4" height="8" fill="#000"/>'
+            f'<rect x="4" y="4" width="{plein}" height="14" fill="#000"/></svg>')
+    alerte = " <b>à recharger</b>" if niveau < 15 else ""
+    return f'<span class="batt">{pile}Kindle {niveau} %{alerte}</span>'
+
+
+def build_html(meteo, data, now, sante=None, batterie=None):
     today = now.date()
-    bloc_sante = _bloc_poids(sante.get("poids"), today) + _bloc_activite(sante.get("activite"), today)
+    # sante = None : fonction santé désactivée (pas de SANTE_CLE), pas de colonne
+    bloc_sante = (_bloc_poids(sante.get("poids"), today) + _bloc_activite(sante.get("activite"), today)
+                  if sante is not None else "")
     colonnes = f"1fr {COL_COURSES}px" + (f" {COL_SANTE}px" if bloc_sante else "")
     return f"""<!doctype html><html lang="fr"><head><meta charset="utf-8"><style>
 * {{ margin:0; padding:0; box-sizing:border-box; }}
@@ -279,8 +297,12 @@ ul {{ list-style:none; }}
 .plegende {{ display:flex; justify-content:space-between; font-size:19px; margin-top:6px; }}
 .actpas {{ font-size:26px; font-weight:700; line-height:1; }}
 .actpas b {{ font-size:60px; font-weight:800; letter-spacing:-2px; }}
+.col-sante > div:first-child h2.sub {{ margin-top:0; padding-top:0; border-top:none; }}
 .actkm {{ font-size:22px; margin:6px 0 12px; }}
-footer {{ font-size:20px; text-align:right; margin-top:8px; }}
+footer {{ font-size:20px; margin-top:8px; display:flex; justify-content:space-between; align-items:center; }}
+footer span:only-child {{ margin-left:auto; }}
+.batt {{ display:flex; align-items:center; gap:10px; }}
+.batt b {{ font-weight:800; border:2px solid #000; padding:0 6px; }}
 </style></head><body>
 <header><h1>{JOURS[now.weekday()]} {now.day} {MOIS[now.month - 1]}</h1>
   <div class="city">{e(CITY)}</div></header>
@@ -288,9 +310,9 @@ footer {{ font-size:20px; text-align:right; margin-top:8px; }}
 <main>
   <section>{_bloc_taches(data, today)}</section>
   <section class="col-courses">{_bloc_courses(data)}</section>
-  {f"<section>{bloc_sante}</section>" if bloc_sante else ""}
+  {f'<section class="col-sante">{bloc_sante}</section>' if bloc_sante else ""}
 </main>
-<footer>Mis à jour à {now:%H:%M}</footer>
+<footer>{_batterie(batterie)}<span>Mis à jour à {now:%H:%M}</span></footer>
 <script>{FIT_JS}</script>
 </body></html>"""
 

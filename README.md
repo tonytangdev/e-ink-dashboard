@@ -99,7 +99,7 @@ Prérequis : Kindle jailbreakée (scriptlets dans la bibliothèque, comme `KORea
 1. Sur l'ordi : copier `kindle/local/env.sh` en `kindle/local/env.perso.sh` (non versionné) et y régler `DASH_URL` (IP du PC + port), `REFRESH_SCHEDULE`, `TIMEZONE`. Puis `./kindle/preparer.sh`.
 2. Brancher la Kindle en USB : `COPYFILE_DISABLE=1 rsync -rt --no-perms kindle/dist/dashboard/ /Volumes/Kindle/dashboard/ && cp kindle/dist/documents/Dashboard.sh /Volumes/Kindle/documents/` (le dossier `local/` contient tes réglages).
 3. Éjecter, puis ouvrir le « livre » **Dashboard** dans la bibliothèque. L'interface s'arrête, l'image s'affiche, et la Kindle s'endort ~10 s après.
-4. Journal : `dashboard/logs/dash.log` (niveau de batterie à chaque réveil).
+4. Journal : `dashboard/logs/dash.log` (niveau de batterie à chaque réveil). Le niveau est aussi envoyé au serveur (`/dash.png?batterie=84`) et affiché en bas à gauche du dashboard, avec « à recharger » sous 15 %.
 
 Réglages :
 - `REFRESH_SCHEDULE="0 6-22 * * *"` : toutes les heures de 6 h à 22 h, puis veille jusqu'au matin (remplace `REFRESH_SECONDS` / `NIGHT_*`, qui ne servent plus qu'au mode TRMNL).
