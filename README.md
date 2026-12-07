@@ -10,21 +10,19 @@ Les tâches et les courses se modifient depuis le téléphone ou l'ordi, n'impor
 
 ![aperçu](apercu.png)
 
-Installation sur un PC Windows avec WSL (Ubuntu). Les scripts `windows/` automatisent la partie Windows.
+Le serveur tourne sur n'importe quelle machine Linux ou macOS allumée en permanence (PC, mini-PC, Raspberry Pi…), sur le même réseau que la Kindle.
 
-## 1. Installer dans WSL (Ubuntu)
+## 1. Installer
 
 ```bash
-sudo apt update && sudo apt install -y python3-venv fonts-inter
-cd ~ && git clone <ce-repo> e-ink-dashboard   # ou copier le dossier dans ~/e-ink-dashboard
-cd ~/e-ink-dashboard
+git clone https://github.com/tonytangdev/e-ink-dashboard && cd e-ink-dashboard
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/playwright install --with-deps chromium
-cp config.env.exemple config.env    # puis régler ville / coordonnées
+.venv/bin/playwright install --with-deps chromium   # sur macOS : sans --with-deps
+cp config.env.exemple config.env    # puis régler ville / coordonnées / port
 ```
 
-> Mets le projet dans le système de fichiers Linux (`~/…`), pas dans `/mnt/c/…` : c'est plus rapide et les droits sont corrects.
+Police conseillée : Inter (`sudo apt install fonts-inter` sur Debian/Ubuntu). Sinon, DejaVu Sans est utilisée.
 
 ## 2. Tester
 
@@ -34,53 +32,51 @@ cp config.env.exemple config.env    # puis régler ville / coordonnées
 ./start.sh                          # serveur : http://localhost:8080/
 ```
 
-Depuis Windows, `http://localhost:8080/` marche directement. Pour la Kindle et le téléphone, voir les étapes 3 et 4.
+## 3. Démarrage automatique
 
-## 3. Rendre le serveur visible sur le réseau local + démarrage automatique
+Le serveur écoute sur toutes les interfaces : la Kindle l'atteint via l'IP locale de la machine. Donne-lui une IP fixe (réservation DHCP sur la box), sinon l'URL côté Kindle peut changer.
 
-Par défaut, WSL2 a sa propre adresse IP, que les autres appareils du réseau ne voient pas. Deux solutions :
+Exemple sous Linux avec un service systemd utilisateur, `~/.config/systemd/user/e-ink-dashboard.service` :
 
-- **Windows 11 (recommandé)** : mode réseau « mirrored ». Créer `C:\Users\<toi>\.wslconfig` :
-  ```ini
-  [wsl2]
-  networkingMode=mirrored
-  ```
-  puis `wsl --shutdown`.
-- **Windows 10** : rien à faire, le script redirige le port (`netsh portproxy`) à chaque démarrage.
+```ini
+[Unit]
+Description=Dashboard e-ink Kindle
+After=network-online.target
 
-Ensuite, dans **PowerShell en administrateur** (le nom de la distribution est donné par `wsl -l`) :
+[Service]
+WorkingDirectory=%h/e-ink-dashboard
+ExecStart=%h/e-ink-dashboard/start.sh
+Restart=on-failure
+RestartSec=10
 
-```powershell
-cd \\wsl$\Ubuntu\home\<user-linux>\e-ink-dashboard\windows
-powershell -ExecutionPolicy Bypass -File installer.ps1 -Distro Ubuntu
+[Install]
+WantedBy=default.target
 ```
 
-Le script :
-1. ouvre le port 8080 dans le pare-feu pour le réseau local (Wi-Fi en profil « Privé ») et pour les appareils Tailscale ;
-2. crée une tâche planifiée « Kindle dashboard » qui lance le serveur, sans fenêtre, à chaque ouverture de session ;
-3. affiche l'adresse à mettre dans KOReader.
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now e-ink-dashboard
+sudo loginctl enable-linger $USER   # démarre au boot, sans session ouverte
+journalctl --user -u e-ink-dashboard -f   # logs
+```
 
-Le PC doit rester allumé : désactiver la mise en veille automatique, ou accepter que la Kindle garde la dernière image tant que le PC dort.
-
-> Il est conseillé de donner au PC une IP fixe (réservation DHCP sur la box), sinon l'URL dans KOReader peut changer.
+Si un pare-feu est actif, ouvrir le port (8080 par défaut) pour le réseau local.
 
 ## 4. Accès depuis le téléphone / l'ordi avec Tailscale
 
-Installer Tailscale **sur Windows** (pas dans WSL), sur le téléphone et sur l'ordi, avec le même compte.
+Installer Tailscale sur la machine du serveur, sur le téléphone et sur l'ordi, avec le même compte. Puis, sur le serveur :
 
-**Option A, HTTPS avec un joli nom (recommandé)** : dans PowerShell sur le PC :
-
-```powershell
+```bash
 tailscale serve --bg 8080
 ```
 
-La page d'édition est alors sur `https://<nom-du-pc>.<ton-tailnet>.ts.net/` (l'adresse exacte est affichée par `tailscale serve status`). Elle n'est accessible qu'aux appareils de ton tailnet, jamais depuis Internet. Sur le téléphone : « Ajouter à l'écran d'accueil ».
+La page d'édition est alors sur `https://<nom-de-la-machine>.<ton-tailnet>.ts.net/` (l'adresse exacte est affichée par `tailscale serve status`). Elle n'est accessible qu'aux appareils de ton tailnet, jamais depuis Internet. HTTPS est nécessaire pour installer la PWA : sur le téléphone, « Ajouter à l'écran d'accueil ».
 
 > La première fois, Tailscale peut demander d'activer HTTPS et MagicDNS dans la console d'administration : suivre le lien affiché.
 
-**Option B, sans `serve`** : `http://<nom-du-pc>:8080/` (MagicDNS) ou `http://100.x.y.z:8080/`. Le script `installer.ps1` ouvre déjà le pare-feu pour les adresses Tailscale.
+Sans `serve` : `http://<nom-de-la-machine>:8080/` (MagicDNS) ou `http://100.x.y.z:8080/`, mais sans PWA.
 
-La Kindle n'a pas besoin de Tailscale : elle utilise l'IP locale du PC (étape 5).
+La Kindle n'a pas besoin de Tailscale : elle utilise l'IP locale du serveur (étape 5).
 
 ## 5. Côté Kindle : kindle-dash (recommandé pour la batterie)
 
