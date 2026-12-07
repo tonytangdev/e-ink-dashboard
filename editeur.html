@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f5f3">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Dashboard">
+<meta name="description" content="Tâches et liste de courses affichées sur la Kindle">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<title>Dashboard</title>
+<style>
+  :root {
+    --bg: #f5f5f3; --carte: #fff; --encre: #111; --doux: #6b6b66; --trait: #e7e7e2;
+    --clair: #efefeb; --rouge: #b42318; --rayon: 16px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html { background: var(--bg); }
+  body { margin: 0; font: 16px/1.4 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--encre); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  input { font: inherit; color: inherit; }
+  .wrap { max-width: 640px; margin: 0 auto;
+    padding: calc(14px + env(safe-area-inset-top)) 16px calc(90px + env(safe-area-inset-bottom)); }
+
+  /* En-tête */
+  .haut { display: flex; justify-content: space-between; align-items: baseline; margin: 4px 2px 14px; }
+  .haut h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+  .sync { font-size: 13px; color: var(--doux); display: flex; align-items: center; gap: 6px; }
+  .sync::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #2e9d57; }
+  .sync.encours::before { background: #d9a400; }
+  .sync.erreur::before { background: var(--rouge); }
+  .droite { display: flex; align-items: center; gap: 10px; }
+  .installer { background: var(--encre); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13.5px; font-weight: 650; }
+
+  /* Onglets */
+  .onglets { display: grid; grid-template-columns: 1fr 1fr; background: var(--clair); border-radius: 12px;
+    padding: 4px; position: sticky; top: calc(6px + env(safe-area-inset-top)); z-index: 5;
+    box-shadow: 0 0 0 6px var(--bg); }
+  .onglets button { padding: 10px; border-radius: 9px; font-weight: 650; color: var(--doux); }
+  .onglets button[aria-selected=true] { background: var(--carte); color: var(--encre);
+    box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .onglets .nb { font-weight: 500; color: var(--doux); margin-left: 4px; font-size: 14px; }
+
+  /* Composer (ajout) */
+  .composer { background: var(--carte); border-radius: var(--rayon); margin: 16px 0 6px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .ligne-saisie { display: flex; gap: 8px; padding: 8px 8px 8px 16px; align-items: center; }
+  .ligne-saisie input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 10px 0; font-size: 17px; background: none; }
+  .btn { background: var(--encre); color: #fff; padding: 10px 16px; border-radius: 11px; font-weight: 650; white-space: nowrap; }
+  .btn:disabled { opacity: .35; }
+  .btn.sec { background: var(--clair); color: var(--encre); }
+  .btn.danger { background: none; color: var(--rouge); padding-left: 4px; padding-right: 4px; }
+  .lbl { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--doux); margin: 18px 16px 8px; display: flex; justify-content: space-between; }
+  .lbl span { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--encre); }
+
+  /* Pastilles */
+  .defile { display: flex; gap: 8px; overflow-x: auto; padding: 2px 16px 4px; scrollbar-width: none;
+    scroll-snap-type: x proximity; }
+  .defile::-webkit-scrollbar { display: none; }
+  .pastilles { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 16px; }
+  .pastille { flex: none; border: 1.5px solid var(--trait); background: var(--carte); border-radius: 999px;
+    padding: 7px 13px; font-size: 14.5px; font-weight: 550; white-space: nowrap; scroll-snap-align: start; }
+  .pastille[aria-pressed=true] { background: var(--encre); color: #fff; border-color: var(--encre); }
+  .jour { display: flex; flex-direction: column; align-items: center; min-width: 54px; padding: 7px 10px;
+    border-radius: 14px; line-height: 1.15; }
+  .jour small { font-size: 11.5px; font-weight: 600; text-transform: uppercase; opacity: .7; }
+  .jour b { font-size: 17px; }
+
+  /* Calendrier */
+  .cal { margin: 10px 16px 0; border: 1.5px solid var(--trait); border-radius: 14px; padding: 10px; }
+  .cal-tete { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .cal-tete b { font-size: 15px; text-transform: capitalize; }
+  .cal-tete button { width: 36px; height: 36px; border-radius: 10px; font-size: 20px; }
+  .cal-tete button:hover { background: var(--clair); }
+  .cal-grille { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+  .cal-grille .js { font-size: 12px; font-weight: 700; color: var(--doux); padding: 4px 0; }
+  .cal-grille button { aspect-ratio: 1; border-radius: 50%; font-size: 15px; max-height: 44px; }
+  .cal-grille button.passe { color: #b5b5ae; }
+  .cal-grille button.auj { box-shadow: inset 0 0 0 1.5px var(--encre); font-weight: 700; }
+  .cal-grille button[aria-pressed=true] { background: var(--encre); color: #fff; font-weight: 700; }
+
+  .rrule { margin: 10px 16px 0; display: flex; }
+  .rrule input { flex: 1; min-width: 0; border: 1.5px solid var(--trait); border-radius: 11px; padding: 10px 12px;
+    font: 14.5px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; outline: 0; }
+  .rrule input:focus { border-color: var(--encre); }
+  .apercu { margin: 10px 16px 0; font-size: 14px; color: var(--doux); }
+  .apercu b { color: var(--encre); font-weight: 600; }
+  .apercu.erreur { color: var(--rouge); }
+  .aide { margin: 6px 16px 0; font-size: 12.5px; color: var(--doux); }
+  .aide code { background: var(--clair); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+
+  /* Listes */
+  .groupe { margin-top: 22px; }
+  .groupe-titre { display: flex; justify-content: space-between; align-items: baseline; margin: 0 4px 8px; }
+  .groupe-titre h2 { margin: 0; font-size: 17px; font-weight: 750; }
+  .groupe-titre .sous { font-size: 13.5px; color: var(--doux); }
+  .groupe.retard h2 { color: var(--rouge); }
+  .liste { list-style: none; margin: 0; padding: 0; background: var(--carte); border-radius: var(--rayon);
+    overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .item { display: flex; align-items: stretch; border-bottom: 1px solid var(--trait); min-height: 54px; }
+  .item:last-child { border-bottom: 0; }
+  .coche { flex: none; width: 54px; display: grid; place-items: center; }
+  .coche i { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #a9a9a2; display: grid; place-items: center;
+    transition: background .15s, border-color .15s; }
+  .coche[aria-pressed=true] i { background: var(--encre); border-color: var(--encre); }
+  .coche[aria-pressed=true] i::after { content: ""; width: 10px; height: 5px; border: 2.5px solid #fff;
+    border-top: 0; border-right: 0; transform: translateY(-1.5px) rotate(-45deg); }
+  .corps { flex: 1; min-width: 0; text-align: left; padding: 14px 14px 14px 0; display: flex; flex-direction: column; justify-content: center; }
+  .corps .t { word-break: break-word; }
+  .corps .meta { font-size: 13px; color: var(--doux); margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .corps .meta .rouge { color: var(--rouge); font-weight: 600; }
+  .item.fait .t { text-decoration: line-through; color: #9a9a94; }
+  .suppr { flex: none; width: 46px; color: #b0b0aa; font-size: 22px; }
+  .suppr:hover { color: var(--rouge); }
+  .vide { padding: 16px; color: var(--doux); font-size: 15px; }
+  .lien { color: var(--doux); text-decoration: underline; font-size: 14px; margin: 18px 4px 0; display: inline-block; }
+  details.groupe summary { list-style: none; cursor: pointer; }
+  details.groupe summary::-webkit-details-marker { display: none; }
+  details.groupe summary h2::after { content: " ▾"; font-size: 13px; color: var(--doux); }
+  details[open].groupe summary h2::after { content: " ▴"; }
+
+  /* Feuille d'édition */
+  .voile { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 20; animation: fondu .15s; }
+  .feuille { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 92vh; overflow-y: auto;
+    background: var(--carte); border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom);
+    animation: monte .2s ease-out; max-width: 640px; margin: 0 auto; }
+  .feuille .poignee { width: 40px; height: 5px; border-radius: 3px; background: #d5d5cf; margin: 8px auto 2px; }
+  .feuille-tete { display: flex; justify-content: space-between; align-items: center; padding: 6px 16px 0; }
+  .feuille-tete h3 { margin: 0; font-size: 17px; }
+  .feuille-tete h3 { font-size: 19px; font-weight: 750; }
+  .fermer { width: 36px; height: 36px; border-radius: 50%; background: var(--clair); font-size: 15px; }
+  .saisie { margin: 14px 16px 4px; }
+  .saisie input { width: 100%; border: 1.5px solid var(--trait); border-radius: 12px; padding: 13px 14px;
+    font-size: 17px; outline: 0; }
+  .saisie input:focus { border-color: var(--encre); }
+  .actions { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--trait);
+    margin-top: 18px; position: sticky; bottom: 0; background: var(--carte); }
+  .actions .btn { padding: 12px 18px; }
+  .fab { position: fixed; right: max(16px, calc(50vw - 304px)); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 10;
+    background: var(--encre); color: #fff; border-radius: 999px; padding: 14px 20px 14px 16px; font-weight: 700;
+    box-shadow: 0 6px 18px rgba(0,0,0,.25); display: flex; align-items: center; gap: 8px; }
+  .fab span { font-size: 22px; line-height: 0; font-weight: 500; }
+  #l-taches { margin-top: 4px; }
+  .actions .espace { flex: 1; }
+  @keyframes monte { from { transform: translateY(40px); opacity: 0; } }
+  @keyframes fondu { from { opacity: 0; } }
+
+  #toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
+    background: var(--encre); color: #fff; padding: 10px 14px; border-radius: 12px; font-size: 14px; z-index: 30;
+    opacity: 0; transition: .2s; pointer-events: none; max-width: calc(100vw - 32px); display: flex; gap: 14px; align-items: center; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #toast button { color: #fff; font-weight: 700; text-decoration: underline; }
+  #toast.erreur { background: var(--rouge); }
+
+  /* Produits habituels */
+  .sugg { display: flex; gap: 8px; overflow-x: auto; padding: 2px 12px 12px; scrollbar-width: none; }
+  .sugg::-webkit-scrollbar { display: none; }
+  .habituels { display: flex; flex-wrap: wrap; gap: 8px; }
+  .produit { border: 1.5px solid var(--trait); background: var(--carte); border-radius: 999px; padding: 8px 14px;
+    font-size: 15px; font-weight: 550; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .produit .plus { color: var(--doux); font-weight: 400; font-size: 17px; line-height: 1; }
+  .produit .x { color: var(--rouge); font-size: 17px; line-height: 1; }
+  .produit.gerer { border-style: dashed; }
+  .produit.voir { background: none; color: var(--doux); }
+  .produit:active { transform: scale(.96); }
+  .groupe-titre .action { font-size: 14px; color: var(--doux); text-decoration: underline; }
+  @media (hover: hover) { .item:hover { background: #fafaf8; } .pastille:hover { border-color: #bdbdb6; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="haut"><h1 id="titre"></h1>
+    <div class="droite"><button class="installer" id="installer" hidden>Installer</button><div class="sync" id="sync">À jour</div></div></div>
+
+  <div class="onglets" role="tablist">
+    <button role="tab" data-onglet="taches" aria-selected="true">Tâches<span class="nb" id="nb-taches"></span></button>
+    <button role="tab" data-onglet="courses" aria-selected="false">Courses<span class="nb" id="nb-courses"></span></button>
+  </div>
+
+  <section id="taches">
+    <div id="l-taches"></div>
+  </section>
+
+  <section id="courses" hidden>
+    <form class="composer" id="f-course" autocomplete="off">
+      <div class="ligne-saisie">
+        <input id="c-texte" placeholder="Lait, œufs, pain…" enterkeyhint="done" required>
+        <button class="btn">Ajouter</button>
+      </div>
+      <div class="sugg" id="c-sugg" hidden></div>
+    </form>
+    <div id="l-courses"></div>
+  </section>
+</div>
+
+<div class="voile" id="voile" hidden></div>
+<button class="fab" id="nouvelle" aria-label="Nouvelle tâche"><span>+</span> Nouvelle tâche</button>
+<div class="feuille" id="feuille" hidden role="dialog" aria-modal="true" aria-labelledby="feuille-titre">
+  <div class="poignee"></div>
+  <form id="composer" autocomplete="off">
+    <div class="feuille-tete"><h3 id="feuille-titre">Nouvelle tâche</h3>
+      <button type="button" class="fermer" id="fermer" aria-label="Fermer">✕</button></div>
+    <div class="saisie">
+      <input id="t-texte" placeholder="Que faut-il faire ?" enterkeyhint="done" required maxlength="200">
+    </div>
+    <div class="lbl">Quand <span id="quand-txt"></span></div>
+    <div class="defile" id="jours"></div>
+    <div class="cal" id="cal" hidden></div>
+    <div class="lbl">Répéter</div>
+    <div class="pastilles" id="reps"></div>
+    <div class="rrule" id="rrule-bloc" hidden>
+      <input id="t-rrule" placeholder="FREQ=MONTHLY;BYDAY=2SA" spellcheck="false" autocapitalize="characters">
+    </div>
+    <div class="aide" id="aide" hidden>Règle iCalendar (RFC 5545). La date choisie est la première occurrence.
+      Ex. <code>FREQ=MONTHLY;BYDAY=-1FR</code> dernier vendredi,
+      <code>FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270630</code>.</div>
+    <div class="apercu" id="apercu"></div>
+    <div class="actions">
+      <button type="button" class="btn danger" id="supprimer" hidden>Supprimer</button>
+      <span class="espace"></span>
+      <button type="button" class="btn sec" id="annuler">Annuler</button>
+      <button class="btn" id="enregistrer">Ajouter</button>
+    </div>
+  </form>
+</div>
+<div id="toast" role="status"><span id="toast-txt"></span><button id="toast-btn" hidden></button></div>
+
+<script>
+// ---------------------------------------------------------------- utilitaires
+const $ = id => document.getElementById(id);
+const JOURS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+const JC = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const MC = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+const CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const versDate = s => { const [a, m, j] = s.split("-").map(Number); return new Date(a, m - 1, j, 12); };
+const ajoute = (s, n) => { const d = versDate(s); d.setDate(d.getDate() + n); return iso(d); };
+const auj = () => vue.today || iso(new Date());
+const ecart = s => Math.round((versDate(s) - versDate(auj())) / 864e5);
+
+function jourCourt(s) {  // « aujourd'hui », « demain », « mer. 9 déc. »
+  const n = ecart(s);
+  if (n === 0) return "Aujourd’hui";
+  if (n === 1) return "Demain";
+  if (n === -1) return "Hier";
+  const d = versDate(s);
+  return `${JC[d.getDay()]} ${d.getDate()} ${MC[d.getMonth()]}`;
+}
+function jourLong(s) {
+  const d = versDate(s);
+  const base = `${JOURS[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}`;
+  return d.getFullYear() !== versDate(auj()).getFullYear() ? `${base} ${d.getFullYear()}` : base;
+}
+const maj1 = s => s.charAt(0).toUpperCase() + s.slice(1);
+function el(tag, props = {}, ...enfants) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e[k] = v;
+    else if (k.startsWith("aria-")) e.setAttribute(k, String(!!v && v !== "false" ? v : false));
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  e.append(...enfants.flat().filter(x => x != null && x !== false));
+  return e;
+}
+
+// ---------------------------------------------------------------- état + sync
+let vue = { courses: [], taches: [], agenda: [], plus_tard: [], recurrentes: [], today: "" };
+
+function etatSync(classe, txt) { const s = $("sync"); s.className = "sync " + classe; s.textContent = txt; }
+
+function toast(msg, { erreur = false, action = null, duree = 2200 } = {}) {
+  $("toast-txt").textContent = msg;
+  $("toast").classList.toggle("erreur", erreur);
+  const b = $("toast-btn");
+  b.hidden = !action;
+  if (action) { b.textContent = action.label; b.onclick = () => { masquer(); action.fn(); }; }
+  $("toast").classList.add("on");
+  const masquer = () => $("toast").classList.remove("on");
+  clearTimeout(toast.t); toast.t = setTimeout(masquer, action ? 5000 : duree);
+}
+
+async function charger() {
+  try {
+    const r = await fetch("/api/data", { cache: "no-store" });
+    vue = await r.json();
+    if (r.headers.get("X-Depuis-Cache")) etatSync("erreur", "Hors ligne");
+    else etatSync("", "À jour");
+    afficher();
+  } catch { etatSync("erreur", "Hors ligne"); }
+}
+
+// Envoie les listes complètes ; le serveur renvoie la vue recalculée.
+async function sauver(taches, courses, { message, annuler, historique } = {}) {
+  etatSync("encours", "Enregistrement…");
+  try {
+    const r = await fetch("/api/data", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ taches: taches ?? vue.taches, courses: courses ?? vue.courses,
+                             ...(historique ? { historique } : {}) }) });
+    const rep = await r.json();
+    if (!r.ok) { etatSync("erreur", "Erreur"); toast(rep.erreur || "Erreur d’enregistrement", { erreur: true, duree: 5000 }); return false; }
+    vue = rep; afficher(); etatSync("", "Enregistré");
+    if (message) toast(message, annuler ? { action: { label: "Annuler", fn: annuler } } : {});
+    return true;
+  } catch {
+    etatSync("erreur", "Hors ligne"); toast("Impossible de joindre le serveur", { erreur: true, duree: 5000 }); return false;
+  }
+}
+const copieT = () => structuredClone(vue.taches);
+const copieC = () => structuredClone(vue.courses);
+
+// ---------------------------------------------------------------- composer
+// Les répétitions dépendent de la date choisie : on mémorise le *type*, pas la valeur.
+function repetitions(dateIso) {
+  const d = versDate(dateIso), j = d.getDay(), n = d.getDate(), code = CODES[j];
+  const rang = Math.ceil(n / 7);
+  const dernier = n + 7 > new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  const reps = [
+    { id: "aucune", label: "Une seule fois", rrule: "" },
+    { id: "jour", label: "Tous les jours", rrule: "FREQ=DAILY" },
+    { id: "ouvres", label: "Lun → ven", rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
+    { id: "semaine", label: `Chaque ${JOURS[j]}`, rrule: `FREQ=WEEKLY;BYDAY=${code}` },
+    { id: "2semaines", label: `Un ${JOURS[j]} sur 2`, rrule: `FREQ=WEEKLY;INTERVAL=2;BYDAY=${code}` },
+    { id: "mois", label: `Le ${n === 1 ? "1er" : n} du mois`, rrule: `FREQ=MONTHLY;BYMONTHDAY=${n}` },
+  ];
+  if (rang <= 4) reps.push({ id: "rang", label: `Le ${rang === 1 ? "1er" : rang + "e"} ${JOURS[j]} du mois`, rrule: `FREQ=MONTHLY;BYDAY=${rang}${code}` });
+  if (dernier) reps.push({ id: "dernier", label: `Le dernier ${JOURS[j]} du mois`, rrule: `FREQ=MONTHLY;BYDAY=-1${code}` });
+  reps.push({ id: "an", label: `Chaque ${n === 1 ? "1er" : n} ${MOIS[d.getMonth()]}`, rrule: "FREQ=YEARLY" });
+  reps.push({ id: "perso", label: "Personnalisée…", rrule: null });
+  return reps;
+}
+
+const form = { date: "", rep: "aucune", perso: "", calMois: null, edition: null };
+
+function rruleCourante() {
+  if (form.rep === "perso") return form.perso.trim();
+  const r = repetitions(form.date).find(x => x.id === form.rep);
+  return r ? r.rrule : "";
+}
+
+function dessinerComposer() {
+  const reps = repetitions(form.date);
+  if (!reps.some(r => r.id === form.rep)) form.rep = "aucune";  // ex. « dernier samedi » plus valable
+
+  $("quand-txt").textContent = maj1(jourLong(form.date));
+
+  // jours : 14 prochains + la date choisie si elle est ailleurs + « Autre… »
+  const jours = [...Array(14)].map((_, k) => ajoute(auj(), k));
+  const horsListe = !jours.includes(form.date);
+  const boutonJour = s => {
+    const d = versDate(s), n = ecart(s);
+    return el("button", { type: "button", class: "pastille jour", "aria-pressed": s === form.date && $("cal").hidden,
+      onclick: () => { form.date = s; $("cal").hidden = true; dessinerComposer(); } },
+      el("small", {}, n === 0 ? "auj." : n === 1 ? "dem." : JC[d.getDay()]),
+      el("b", {}, d.getDate()), n > 6 || d.getMonth() !== versDate(auj()).getMonth() ? el("small", {}, MC[d.getMonth()]) : null);
+  };
+  $("jours").replaceChildren(
+    ...(horsListe ? [boutonJour(form.date)] : []),
+    ...jours.map(boutonJour),
+    el("button", { type: "button", class: "pastille jour", "aria-pressed": !$("cal").hidden,
+      onclick: () => { $("cal").hidden = !$("cal").hidden; form.calMois = form.date.slice(0, 7); dessinerComposer(); } },
+      el("small", {}, "autre"), iconeCal()));
+  if (!$("cal").hidden) dessinerCalendrier();
+  // garder le jour choisi visible dans la bande qui défile
+  const choisi = $("jours").querySelector('[aria-pressed="true"]');
+  if (choisi) { const b = $("jours"); b.scrollLeft = Math.max(0, choisi.offsetLeft - b.offsetLeft - 16); }
+
+  // répétitions
+  $("reps").replaceChildren(...reps.map(r => el("button", {
+    type: "button", class: "pastille", "aria-pressed": r.id === form.rep,
+    onclick: () => { form.rep = r.id; if (r.id === "perso" && !form.perso) form.perso = rruleCourante() || ""; dessinerComposer();
+      if (r.id === "perso") $("t-rrule").focus(); } }, r.label)));
+  const perso = form.rep === "perso";
+  $("rrule-bloc").hidden = $("aide").hidden = !perso;
+  if (perso && $("t-rrule").value !== form.perso) $("t-rrule").value = form.perso;
+
+  // mode : ajout ou modification
+  const edition = form.edition !== null;
+  $("feuille-titre").textContent = edition ? "Modifier la tâche" : "Nouvelle tâche";
+  $("enregistrer").textContent = edition ? "Enregistrer" : "Ajouter";
+  $("supprimer").hidden = !edition;
+  $("supprimer").textContent = edition && vue.taches[form.edition]?.rrule ? "Supprimer la série" : "Supprimer";
+
+  apercu();
+}
+
+function iconeCal() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "20"); svg.setAttribute("height", "20");
+  svg.innerHTML = '<rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>'
+    + '<path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>';
+  svg.style.margin = "1px 0";
+  return svg;
+}
+
+function dessinerCalendrier() {
+  const [a, m] = form.calMois.split("-").map(Number);
+  const premier = new Date(a, m - 1, 1, 12);
+  const decal = (premier.getDay() + 6) % 7;  // lundi en premier
+  const nbJours = new Date(a, m, 0).getDate();
+  const changer = k => { const d = new Date(a, m - 1 + k, 1, 12); form.calMois = iso(d).slice(0, 7); dessinerCalendrier(); };
+  const cases = [];
+  for (let k = 0; k < decal; k++) cases.push(el("span"));
+  for (let j = 1; j <= nbJours; j++) {
+    const s = iso(new Date(a, m - 1, j, 12));
+    cases.push(el("button", { type: "button", class: (s === auj() ? "auj " : "") + (s < auj() ? "passe" : ""),
+      "aria-pressed": s === form.date, "aria-label": jourLong(s),
+      onclick: () => { form.date = s; $("cal").hidden = true; dessinerComposer(); } }, j));
+  }
+  $("cal").replaceChildren(
+    el("div", { class: "cal-tete" },
+      el("button", { type: "button", "aria-label": "Mois précédent", onclick: () => changer(-1) }, "‹"),
+      el("b", {}, `${MOIS[m - 1]} ${a}`),
+      el("button", { type: "button", "aria-label": "Mois suivant", onclick: () => changer(1) }, "›")),
+    el("div", { class: "cal-grille" }, ...["L", "M", "M", "J", "V", "S", "D"].map(x => el("span", { class: "js" }, x)), ...cases));
+}
+
+// Aperçu : date ou description + prochaines occurrences (calculées par le serveur)
+let apercuT, apercuOk = true;
+function apercu() {
+  const rrule = rruleCourante(), box = $("apercu");
+  clearTimeout(apercuT);
+  if (!rrule) {
+    box.className = "apercu"; apercuOk = form.rep !== "perso";
+    box.replaceChildren(form.rep === "perso" ? "Saisis une règle RRULE." : "");
+    majBoutons(); return;
+  }
+  apercuT = setTimeout(async () => {
+    try {
+      const r = await (await fetch(`/api/rrule?rrule=${encodeURIComponent(rrule)}&date=${form.date}`)).json();
+      if (rrule !== rruleCourante()) return;
+      apercuOk = !r.erreur;
+      box.className = "apercu" + (r.erreur ? " erreur" : "");
+      box.replaceChildren(...(r.erreur ? [r.erreur] : [
+        el("b", {}, "↻ " + r.description),
+        el("br"),
+        r.prochaines.length ? "Prochaines : " + r.prochaines.map(jourCourt).join(", ") : "Aucune occurrence à venir"]));
+    } catch { apercuOk = true; }
+    majBoutons();
+  }, form.rep === "perso" ? 300 : 0);
+}
+function majBoutons() {
+  const vide = !$("t-texte").value.trim();
+  $("enregistrer").disabled = vide || !apercuOk;
+}
+
+$("t-texte").oninput = majBoutons;
+$("t-rrule").oninput = e => { form.perso = e.target.value; dessinerComposer(); };
+
+function reinitialiser() {
+  Object.assign(form, { date: auj(), rep: "aucune", perso: "", edition: null });
+  $("t-texte").value = ""; $("cal").hidden = true;
+  dessinerComposer();
+}
+
+$("composer").onsubmit = async e => {
+  e.preventDefault();
+  const texte = $("t-texte").value.trim();
+  if (!texte || !apercuOk) return;
+  const rrule = rruleCourante();
+  const t = { texte, date: form.date };
+  const taches = copieT();
+  if (form.edition !== null) {
+    const ancien = taches[form.edition];
+    if (JSON.stringify(ancien) !== form.avant) {
+      toast("Cette tâche a été modifiée ailleurs, rechargement.", { erreur: true });
+      fermerFeuille(); return charger();
+    }
+    if (rrule) Object.assign(t, { rrule, faits: ancien.rrule ? ancien.faits || [] : [] });
+    else t.fait = ancien.rrule ? false : !!ancien.fait;
+    taches[form.edition] = t;
+    if (await sauver(taches, null, { message: "Tâche modifiée" })) fermerFeuille();
+  } else {
+    Object.assign(t, rrule ? { rrule, faits: [] } : { fait: false });
+    taches.push(t);
+    const quand = jourCourt(form.date).toLowerCase();
+    if (await sauver(taches, null, { message: rrule ? "Tâche récurrente ajoutée" : `Ajoutée pour ${quand}` }))
+      fermerFeuille();
+  }
+};
+
+// ---------------------------------------------------------------- feuille d'édition
+// i = index de la tâche à modifier ; sans argument : nouvelle tâche
+function ouvrirFeuille(i = null) {
+  reinitialiser();
+  if (i !== null) {
+    const t = vue.taches[i];
+    if (!t) return;
+    Object.assign(form, { edition: i, avant: JSON.stringify(t), date: t.date || auj() });
+    if (t.rrule) {
+      const r = repetitions(form.date).find(x => x.rrule === t.rrule);
+      if (r) form.rep = r.id; else { form.rep = "perso"; form.perso = t.rrule; }
+    }
+    $("t-texte").value = t.texte;
+  }
+  $("voile").hidden = $("feuille").hidden = false;
+  $("feuille").scrollTop = 0;
+  document.body.style.overflow = "hidden";
+  dessinerComposer(); majBoutons();
+  if (i === null) $("t-texte").focus();
+}
+$("nouvelle").onclick = () => ouvrirFeuille();
+function fermerFeuille() {
+  $("voile").hidden = $("feuille").hidden = true;
+  document.body.style.overflow = "";
+  reinitialiser();
+}
+$("voile").onclick = $("fermer").onclick = $("annuler").onclick = fermerFeuille;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("feuille").hidden) fermerFeuille(); });
+$("supprimer").onclick = async () => {
+  const i = form.edition, t = vue.taches[i];
+  if (t.rrule && !confirm(`Supprimer « ${t.texte} » et toutes ses occurrences ?`)) return;
+  const avant = copieT(), taches = copieT(); taches.splice(i, 1);
+  if (await sauver(taches, null, { message: "Tâche supprimée", annuler: () => sauver(avant, null, { message: "Restaurée" }) }))
+    fermerFeuille();
+};
+
+// ---------------------------------------------------------------- tâches
+function basculer(o) {
+  const taches = copieT(), t = taches[o.i];
+  if (t.rrule) {
+    const f = new Set(t.faits || []);
+    f.has(o.date) ? f.delete(o.date) : f.add(o.date);
+    t.faits = [...f];
+  } else t.fait = !t.fait;
+  sauver(taches);
+}
+
+function itemTache(o, { sousTexte } = {}) {
+  const rec = o.recurrente ? vue.recurrentes.find(r => r.i === o.i) : null;
+  const meta = [];
+  if (o.retard) meta.push(el("span", { class: "rouge" }, `En retard · prévu ${jourCourt(o.date).toLowerCase()}`));
+  if (sousTexte) meta.push(el("span", {}, sousTexte));
+  if (rec) meta.push(el("span", {}, "↻ " + rec.description));
+  return el("li", { class: "item" + (o.fait ? " fait" : "") },
+    el("button", { class: "coche", "aria-pressed": !!o.fait, "aria-label": o.fait ? "Marquer à faire" : "Marquer fait",
+      onclick: () => basculer(o) }, el("i")),
+    el("button", { class: "corps", onclick: () => ouvrirFeuille(o.i), "aria-label": `Modifier ${o.texte}` },
+      el("span", { class: "t" }, o.texte), meta.length ? el("span", { class: "meta" }, meta) : null));
+}
+
+function groupe(titre, sous, items, classe = "") {
+  return el("div", { class: "groupe " + classe },
+    el("div", { class: "groupe-titre" }, el("h2", {}, titre), sous ? el("span", { class: "sous" }, sous) : null),
+    el("ul", { class: "liste" }, items));
+}
+
+function afficherTaches() {
+  const box = $("l-taches"), blocs = [];
+  const retard = vue.agenda.flatMap(g => g.items.filter(o => o.retard));
+  if (retard.length) blocs.push(groupe("En retard", `${retard.length}`, retard.map(o => itemTache(o)), "retard"));
+
+  vue.agenda.forEach((g, k) => {
+    const items = g.items.filter(o => !o.retard);
+    if (k === 0) {
+      const faits = items.filter(o => o.fait).length;
+      blocs.push(groupe("Aujourd’hui", items.length ? `${faits}/${items.length} fait${faits > 1 ? "s" : ""}` : "",
+        items.length ? items.map(o => itemTache(o)) : [el("li", { class: "vide" }, "Rien de prévu. Profite !")]));
+    } else if (items.length) {
+      blocs.push(groupe(k === 1 ? "Demain" : maj1(jourLong(g.date)), k === 1 ? jourLong(g.date) : "", items.map(o => itemTache(o))));
+    }
+  });
+
+  if (vue.plus_tard.length)
+    blocs.push(groupe("Plus tard", "", vue.plus_tard.map(o => itemTache(o, { sousTexte: maj1(jourLong(o.date)) }))));
+
+  if (vue.recurrentes.length) {
+    const d = el("details", { class: "groupe" },
+      el("summary", { class: "groupe-titre" }, el("h2", {}, "Tâches récurrentes"), el("span", { class: "sous" }, vue.recurrentes.length)),
+      el("ul", { class: "liste" }, vue.recurrentes.map(r => el("li", { class: "item" },
+        el("button", { class: "corps", style: "padding-left:16px", onclick: () => ouvrirFeuille(r.i) },
+          el("span", { class: "t" }, r.texte),
+          el("span", { class: "meta" }, `↻ ${r.description}`,
+            el("span", {}, r.prochaine ? `· prochaine : ${jourCourt(r.prochaine).toLowerCase()}` : "· terminée")))))));
+    d.open = afficherTaches.recOuvert ?? false;
+    d.ontoggle = () => afficherTaches.recOuvert = d.open;
+    blocs.push(d);
+  }
+  const faitesSimples = vue.taches.filter(t => !t.rrule && t.fait).length;
+  if (faitesSimples) blocs.push(el("button", { class: "lien", onclick: () => {
+    const avant = copieT();
+    sauver(vue.taches.filter(t => t.rrule || !t.fait), null,
+      { message: `${faitesSimples} tâche${faitesSimples > 1 ? "s" : ""} effacée${faitesSimples > 1 ? "s" : ""}`,
+        annuler: () => sauver(avant) });
+  } }, `Effacer les tâches terminées (${faitesSimples})`));
+  box.replaceChildren(...blocs);
+}
+
+// ---------------------------------------------------------------- courses
+// Les modifications de la liste passent dans une file : plusieurs touchers rapides
+// s'appliquent l'un après l'autre sur les données à jour (aucun n'en écrase un autre).
+let file = Promise.resolve();
+const enFile = action => (file = file.then(action, action));
+
+const normal = s => s.toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae")
+  .normalize("NFD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, " ");
+const dansListe = () => new Set(vue.courses.filter(c => !c.fait).map(c => normal(c.texte)));
+const toutesCourses = () => new Set(vue.courses.map(c => normal(c.texte)));
+const historique = () => vue.historique || [];
+
+function ajouterProduits(noms, message) {
+  return enFile(() => {
+    const cs = copieC();
+    for (const nom of noms) {
+      const existant = cs.find(c => normal(c.texte) === normal(nom));
+      if (existant) existant.fait = false;  // déjà dans le panier : remis dans la liste
+      else cs.push({ texte: maj1(nom), fait: false });
+    }
+    return sauver(null, cs, { message });
+  });
+}
+
+const etatCourses = { gerer: false, toutVoir: false };
+const NB_HABITUELS = 18;
+
+function afficherCourses() {
+  const aAcheter = [], panier = [];
+  vue.courses.forEach((c, i) => (c.fait ? panier : aAcheter).push(i));
+  const ligneC = i => {
+    const c = vue.courses[i];
+    const basculerC = () => enFile(() => {
+      const cs = copieC(), x = cs.find(y => y.texte === c.texte);
+      if (!x) return; x.fait = !x.fait; return sauver(null, cs);
+    });
+    return el("li", { class: "item" + (c.fait ? " fait" : "") },
+      el("button", { class: "coche", "aria-pressed": c.fait, "aria-label": c.fait ? "Remettre dans la liste" : "Dans le panier", onclick: basculerC }, el("i")),
+      el("button", { class: "corps", onclick: basculerC }, el("span", { class: "t" }, c.texte)),
+      el("button", { class: "suppr", "aria-label": `Retirer ${c.texte}`, onclick: () => enFile(() => {
+        const avant = copieC();
+        return sauver(null, avant.filter(y => y.texte !== c.texte),
+          { message: `« ${c.texte} » retiré`, annuler: () => enFile(() => sauver(null, avant)) });
+      }) }, "×"));
+  };
+
+  const blocs = [groupe("À acheter", aAcheter.length ? `${aAcheter.length}` : "",
+    aAcheter.length ? aAcheter.map(ligneC) : [el("li", { class: "vide" }, "La liste est vide.")])];
+
+  // Produits habituels : déjà achetés, absents de la liste, les plus fréquents d'abord
+  const presents = toutesCourses();
+  const habituels = historique().filter(h => !presents.has(normal(h.texte)));
+  if (habituels.length) {
+    const visibles = etatCourses.toutVoir || etatCourses.gerer ? habituels : habituels.slice(0, NB_HABITUELS);
+    const puce = h => el("button", {
+      class: "produit" + (etatCourses.gerer ? " gerer" : ""),
+      "aria-label": etatCourses.gerer ? `Oublier ${h.texte}` : `Ajouter ${h.texte}`,
+      onclick: e => {
+        e.currentTarget.remove();  // retour immédiat, l'enregistrement suit
+        if (etatCourses.gerer) {
+          enFile(() => {
+            const avant = structuredClone(historique());
+            return sauver(null, null, {
+              historique: avant.filter(x => normal(x.texte) !== normal(h.texte)),
+              message: `« ${h.texte} » oublié`,
+              annuler: () => enFile(() => sauver(null, null, { historique: avant })) });
+          });
+        } else ajouterProduits([h.texte], `« ${h.texte} » ajouté`);
+      } },
+      etatCourses.gerer ? null : el("span", { class: "plus" }, "+"), h.texte,
+      etatCourses.gerer ? el("span", { class: "x" }, "×") : null);
+    const reste = habituels.length - visibles.length;
+    blocs.push(el("div", { class: "groupe" },
+      el("div", { class: "groupe-titre" }, el("h2", {}, "Racheter"),
+        el("button", { class: "action", onclick: () => { etatCourses.gerer = !etatCourses.gerer; afficherCourses(); } },
+          etatCourses.gerer ? "Terminé" : "Gérer")),
+      el("div", { class: "habituels" }, visibles.map(puce),
+        reste > 0 ? el("button", { class: "produit voir", onclick: () => { etatCourses.toutVoir = true; afficherCourses(); } },
+          `Voir tout (${habituels.length})`) : null)));
+  }
+
+  if (panier.length) {
+    blocs.push(groupe("Dans le panier", `${panier.length}`, panier.map(ligneC)));
+    blocs.push(el("button", { class: "lien", onclick: () => enFile(() => {
+      const avant = copieC();
+      return sauver(null, avant.filter(c => !c.fait),
+        { message: "Panier vidé", annuler: () => enFile(() => sauver(null, avant)) });
+    }) }, "Vider le panier"));
+  }
+  $("l-courses").replaceChildren(...blocs);
+  suggestions();
+}
+
+// Suggestions pendant la saisie (sans tenir compte des accents ni des majuscules)
+function suggestions() {
+  const saisie = $("c-texte").value.split(/[,;\n]/).pop();
+  const q = normal(saisie), box = $("c-sugg");
+  if (!q) { box.hidden = true; return; }
+  const deja = dansListe();
+  const res = historique()
+    .filter(h => !deja.has(normal(h.texte)) && normal(h.texte).includes(q) && normal(h.texte) !== q)
+    .sort((a, b) => normal(b.texte).startsWith(q) - normal(a.texte).startsWith(q))
+    .slice(0, 8);
+  box.hidden = !res.length;
+  box.replaceChildren(...res.map(h => el("button", { type: "button", class: "produit", onclick: () => {
+    // remplace le mot en cours par la suggestion et ajoute tout ce qui a été tapé
+    const parties = $("c-texte").value.split(/[,;\n]/);
+    parties[parties.length - 1] = h.texte;
+    const noms = parties.map(x => x.trim()).filter(Boolean);
+    $("c-texte").value = ""; box.hidden = true; $("c-texte").focus();
+    ajouterProduits(noms, noms.length > 1 ? `${noms.length} articles ajoutés` : `« ${h.texte} » ajouté`);
+  } }, el("span", { class: "plus" }, "+"), h.texte)));
+}
+$("c-texte").oninput = suggestions;
+
+// Plusieurs articles d'un coup (« lait, œufs »)
+$("f-course").onsubmit = e => {
+  e.preventDefault();
+  const noms = $("c-texte").value.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+  if (!noms.length) return;
+  $("c-texte").value = ""; $("c-sugg").hidden = true; $("c-texte").focus();
+  ajouterProduits(noms, noms.length > 1 ? `${noms.length} articles ajoutés` : null);
+};
+
+// ---------------------------------------------------------------- général
+function afficher() {
+  $("titre").textContent = maj1(jourLong(auj()));
+  const aFaire = vue.agenda.length ? vue.agenda[0].items.filter(o => !o.fait).length : 0;
+  $("nb-taches").textContent = aFaire || "";
+  $("nb-courses").textContent = vue.courses.filter(c => !c.fait).length || "";
+  if (!form.date || (form.edition === null && form.date < auj())) form.date = auj();
+  afficherTaches(); afficherCourses(); dessinerComposer();
+}
+
+document.querySelectorAll("[data-onglet]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-onglet]").forEach(x => x.setAttribute("aria-selected", x === b));
+  $("taches").hidden = b.dataset.onglet !== "taches";
+  $("courses").hidden = b.dataset.onglet !== "courses";
+  $("nouvelle").hidden = b.dataset.onglet !== "taches";
+  history.replaceState(null, "", "#" + b.dataset.onglet);
+});
+if (location.hash === "#courses") document.querySelector('[data-onglet="courses"]').click();
+
+// Données à jour quand on revient sur la page (modifiées depuis un autre appareil)
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && $("feuille").hidden) charger();
+});
+
+form.date = iso(new Date());
+dessinerComposer();
+charger().then(() => {
+  // raccourci de l'icône (appui long) : « Nouvelle tâche »
+  if (new URLSearchParams(location.search).has("nouvelle")) { history.replaceState(null, "", "/"); ouvrirFeuille(); }
+});
+
+// ---------------------------------------------------------------- PWA
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+let invitation = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); invitation = e; $("installer").hidden = false; });
+$("installer").onclick = async () => {
+  if (!invitation) return;
+  invitation.prompt();
+  await invitation.userChoice;
+  invitation = null; $("installer").hidden = true;
+};
+window.addEventListener("appinstalled", () => { $("installer").hidden = true; toast("Application installée"); });
+window.addEventListener("online", charger);
+window.addEventListener("offline", () => etatSync("erreur", "Hors ligne"));
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "items": [
+     {"name": "Lancer le dashboard", "action": "/mnt/us/dashboard/start.sh"}
+  ]
+}
