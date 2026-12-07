@@ -8,6 +8,8 @@ Dashboard e-ink pour Kindle Paperwhite 4 (paysage 1448 x 1072, gris 8 bits).
 - GET  /dash.png     -> image toute fraîche, pour kindle-dash (dossier kindle/)
 - GET  /kindle.png   -> l'image du dashboard
 - GET  /preview      -> la page HTML du dashboard (pour régler le design)
+- POST /api/sante    -> poids, pas, distance envoyés par l'appli HC Webhook (Health Connect)
+                        clé dans l'en-tête x-api-key ou dans l'URL (?cle=…)
 
 Lancer :   python server.py
 Tester :   python server.py --once test.png --mock
@@ -16,6 +18,7 @@ Tester :   python server.py --once test.png --mock
 import argparse
 import json
 import os
+import re
 import sys
 from urllib.parse import parse_qs, urlparse
 from datetime import datetime, timedelta
@@ -24,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 import donnees
 import meteo
+import sante
 from rendu import build_html, render_png
 
 PORT = int(os.environ.get("PORT", "8080"))
@@ -62,13 +66,19 @@ def aujourdhui():
 def page_html():
     now = datetime.now(ZoneInfo(TZ))
     if MOCK:
-        return build_html(meteo.mock_forecast(now.date()), donnees.mock(now.date()), now)
+        return build_html(meteo.mock_forecast(now.date()), donnees.mock(now.date()), now,
+                          sante.mock(now.date()))
     try:
         prev = meteo.fetch_forecast()
     except Exception as err:  # la météo en panne ne doit pas cacher les tâches
         print(f"Météo indisponible : {err}", file=sys.stderr)
         prev = None
-    return build_html(prev, donnees.charger(), now)
+    try:
+        sport = sante.charger(now.date())
+    except Exception as err:  # la santé en panne ne doit rien cacher non plus
+        print(f"Santé indisponible : {err}", file=sys.stderr)
+        sport = None
+    return build_html(prev, donnees.charger(), now, sport)
 
 
 def apercu_rrule(texte, debut):
@@ -194,7 +204,33 @@ class Handler(BaseHTTPRequestHandler):
             print(f"ERREUR : {err}", file=sys.stderr)
             self.send_error(503, "Erreur dashboard")
 
+    def _sante(self):
+        """Poids, pas, distance envoyés par l'appli HC Webhook (Health Connect) du téléphone."""
+        # Clé dans l'en-tête x-api-key, ou dans l'URL : /api/sante?cle=…
+        recue = self.headers.get("x-api-key") or parse_qs(urlparse(self.path).query).get("cle", [""])[0]
+        if not sante.cle_valide(recue):
+            # Diagnostic sans dévoiler la clé : en-têtes reçus, longueur, début et fin.
+            apercu = f"{len(recue)} car., {recue[:4]}…{recue[-4:]}" if recue else "absente"
+            print(f"Santé : clé refusée (clé {apercu}) ; en-têtes : {', '.join(self.headers.keys())}",
+                  file=sys.stderr)
+            return self._send(b'{"erreur": "cle invalide"}', "application/json", 401)
+        n = int(self.headers.get("Content-Length", "0"))
+        if n > 20_000_000:
+            return self._send(b'{"erreur": "trop gros"}', "application/json", 413)
+        try:
+            bilan = sante.recevoir(json.loads(self.rfile.read(n) or b"{}"))
+        except ValueError as err:  # JSON invalide ou sante.DonneesInvalides
+            print(f"Santé : envoi invalide : {err}", file=sys.stderr)
+            return self._send(b'{"erreur": "JSON invalide"}', "application/json", 400)
+        if bilan.get("test"):
+            print("Santé : envoi de test reçu, connexion OK (données factices ignorées)", file=sys.stderr)
+        elif bilan:
+            print(f"Santé reçue : {bilan}", file=sys.stderr)
+        self._json({"ok": True, **bilan})
+
     def do_POST(self):
+        if self.path.split("?")[0] in ("/api/sante", "/api/poids"):
+            return self._sante()
         if not self.path.startswith("/api/data"):
             return self.send_error(404)
         try:
@@ -209,14 +245,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(body, "application/json; charset=utf-8", 400)
 
     def log_message(self, fmt, *args):
-        if not self.path.startswith("/api/data"):
-            super().log_message(fmt, *args)
+        if self.path.startswith("/api/data"):
+            return
+        # jamais la clé santé (?cle=…) dans le journal
+        args = tuple(re.sub(r"cle=[^ &\"]*", "cle=***", a) if isinstance(a, str) else a for a in args)
+        super().log_message(fmt, *args)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", metavar="FICHIER", help="génère une image et quitte")
-    ap.add_argument("--mock", action="store_true", help="données factices (météo + listes)")
+    ap.add_argument("--mock", action="store_true", help="données factices (météo, listes, santé)")
     args = ap.parse_args()
     MOCK = args.mock
 

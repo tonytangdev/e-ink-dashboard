@@ -1,10 +1,11 @@
 # Dashboard e-ink pour Kindle
 
-Un écran en **paysage** pour la Kindle Paperwhite 4 (1448 × 1072, gris 8 bits), en trois colonnes :
+Un écran en **paysage** pour la Kindle Paperwhite 4 (1448 × 1072, gris 8 bits) :
 
-- **Météo** : maintenant + 6 jours, via Open-Meteo (gratuit, sans clé)
+- **Météo**, en bandeau sous la date : aujourd'hui en détail, les 6 jours suivants en symboles (Open-Meteo, gratuit, sans clé)
 - **Tâches** : aujourd’hui (avec les tâches en retard) + les 7 prochains jours
 - **Liste de courses**
+- **Santé** (optionnel, via Health Connect sur Android) : courbe du poids, pas et distance du jour et des 7 derniers jours
 
 Les tâches et les courses se modifient depuis le téléphone ou l'ordi, n'importe où grâce à Tailscale (étape 4).
 
@@ -128,6 +129,25 @@ Pas besoin de compte TRMNL : le plugin parle directement à ce serveur.
 7. Pour que l'écran reste affiché : Outils → Plus d'outils → Keep alive, et désactiver la mise en veille automatique.
 
 Pour la batterie : éclairage à zéro, intervalle long (`REFRESH_SECONDS`), pas de mise à jour la nuit (`NIGHT_START` / `NIGHT_END`).
+
+## Santé (optionnel) : poids, pas et distance via Health Connect (Android)
+
+- **Poids** (colonne Santé) : dernière pesée, variation et courbe sur `POIDS_JOURS` jours (30 par défaut).
+- **Activité** (sous le poids) : pas et km du jour, barres des pas sur 7 jours, avec la moyenne des 6 jours précédents en pointillés.
+
+Les données viennent de **Health Connect** sur le téléphone (Feelfit ou toute balance, Google Fit, montre…), envoyées au serveur par l'appli [HC Webhook](https://github.com/mcnaveen/health-connect-webhook) (Play Store, ou APK gratuit sur GitHub). Le serveur n'interroge rien : il garde ce qu'il reçoit dans `sante.json`.
+
+1. Sur le serveur, une clé secrète dans `config.env`, puis redémarrer :
+   ```bash
+   echo "SANTE_CLE=$(openssl rand -hex 24)" >> config.env
+   ```
+2. Dans les applis sources (Feelfit…), activer l'écriture dans Health Connect.
+3. Dans HC Webhook, donner l'accès **Poids**, **Pas** et **Distance** dans Health Connect, puis ajouter un webhook :
+   - URL : `https://<nom-de-la-machine>.<ton-tailnet>.ts.net/api/sante?cle=<SANTE_CLE>` (Tailscale, étape 4) ou `http://<IP-du-serveur>:8080/api/sante?cle=<SANTE_CLE>` (à la maison seulement). La clé peut aussi aller dans un en-tête `x-api-key` plutôt que dans l'URL.
+   - types : **Weight**, **Steps**, **Distance** ; pour les pas et la distance, une résolution par tranche (ex. 60 min) avec « Count overlapping apps once », pour ne pas compter deux fois les pas vus par le téléphone et la montre ; synchro par intervalle (ex. toutes les heures)
+4. Pour l'historique : une synchro manuelle avec une plage de dates (ex. les 60 derniers jours).
+
+Sans données reçues, les blocs n'apparaissent pas. Clé refusée (401) : le journal du serveur indique les en-têtes reçus, la longueur et le début/la fin de la clé reçue (la clé n'y est jamais écrite en entier).
 
 ## Fonctionnement
 

@@ -11,3 +11,5 @@ kindle/local/env.perso.sh
 kindle/logs/
 .DS_Store
 windows/
+sante.json
+sante.json.tmp

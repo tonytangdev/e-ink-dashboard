@@ -3,7 +3,7 @@
 import html
 import io
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -16,41 +16,47 @@ WIDTH, HEIGHT = 1448, 1072
 # ROTATE=90 (ou 270) : tourne l'image pour une Kindle restée en portrait.
 ROTATE = int(os.environ.get("ROTATE", "0"))
 CITY = os.environ.get("METEO_CITY", "Paris")
+# Colonnes sous le bandeau météo : tâches (reste) | courses | santé (si données)
+COL_COURSES, COL_SANTE, MARGE_COL = 300, 310, 36
+LARGEUR_SANTE = COL_SANTE - MARGE_COL
 
 JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
 JOURS_COURTS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
         "août", "septembre", "octobre", "novembre", "décembre"]
 
+MOIS_COURTS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.",
+               "août", "sept.", "oct.", "nov.", "déc."]
+
 e = html.escape
 t = lambda v: f"{round(v)}°"
 
 
 def _bloc_meteo(meteo):
+    """Bandeau : aujourd'hui en détail à gauche, les 6 jours suivants en symboles."""
     if meteo is None:
-        return '<div class="vide">Météo indisponible</div>'
+        return '<div class="meteo"><div class="vide">Météo indisponible</div></div>'
     cur, d = meteo["current"], meteo["daily"]
-    rain0 = d["precipitation_probability_max"][0] or 0
-    rows = ""
+    pluie = d["precipitation_probability_max"][0] or 0
+    jours = ""
     for i in range(1, len(d["time"])):
-        day = datetime.fromisoformat(d["time"][i])
-        rain = d["precipitation_probability_max"][i] or 0
-        rows += f"""<div class="mrow">
-          <div class="mday">{JOURS_COURTS[day.weekday()]}<small>{day.day}</small></div>
-          <div>{icon(d["weather_code"][i], 58)}</div>
-          <div class="mrain">{f"{rain}%" if rain >= 20 else ""}</div>
-          <div class="mtemp"><b>{t(d["temperature_2m_max"][i])}</b><span>{t(d["temperature_2m_min"][i])}</span></div>
-        </div>"""
-    return f"""
-    <div class="now">
-      {icon(cur["weather_code"], 132)}
-      <div class="big">{t(cur["temperature_2m"])}</div>
-    </div>
-    <div class="nowinfo"><b>{label(cur["weather_code"])}</b>
-      Ressenti {t(cur["apparent_temperature"])} · Vent {round(cur["wind_speed_10m"])} km/h</div>
-    <div class="minmax">{t(d["temperature_2m_max"][0])} / {t(d["temperature_2m_min"][0])}
-      · Pluie {rain0}%</div>
-    <div class="mlist">{rows}</div>"""
+        jour = datetime.fromisoformat(d["time"][i])
+        p = d["precipitation_probability_max"][i] or 0
+        jours += f"""<div class="mj">
+          <div class="mjnom">{JOURS_COURTS[jour.weekday()]}</div>
+          {icon(d["weather_code"][i], 56)}
+          <div class="mjtemp"><b>{t(d["temperature_2m_max"][i])}</b> {t(d["temperature_2m_min"][i])}</div>
+          <div class="mjpluie">{f"{p}%" if p >= 30 else ""}</div></div>"""
+    return f"""<div class="meteo">
+      <div class="auj">
+        {icon(cur["weather_code"], 96)}
+        <div class="big">{t(cur["temperature_2m"])}</div>
+        <div class="ajinfo"><b>{label(cur["weather_code"])}</b>
+          <div>{t(d["temperature_2m_max"][0])} / {t(d["temperature_2m_min"][0])} · pluie {pluie}%</div>
+          <div class="ajsmall">Ressenti {t(cur["apparent_temperature"])} · vent {round(cur["wind_speed_10m"])} km/h</div></div>
+      </div>
+      <div class="semaine">{jours}</div>
+    </div>"""
 
 
 # Petite flèche circulaire pour les tâches récurrentes (SVG : rendu identique partout)
@@ -100,6 +106,89 @@ def _bloc_courses(data):
     return f'<h2>Courses <small>{len(items)}</small></h2><div class="fit" data-fit><ul class="courses">{lis}</ul></div>'
 
 
+def _kg(v, signe=False):
+    txt = f"{abs(v):.1f}".replace(".", ",")
+    if not signe:
+        return txt
+    return ("−" if v < 0 else "+") + txt if round(v, 1) else "="
+
+
+def _bloc_poids(serie, today):
+    """Dernier poids, variation sur la période et courbe. serie = [(date, kg)]."""
+    if not serie:
+        return ""
+    jours = int(os.environ.get("POIDS_JOURS", "30"))
+    d_der, kg_der = serie[-1]
+    ecart = (today - d_der).days
+    quand = "aujourd’hui" if ecart == 0 else "hier" if ecart == 1 else f"il y a {ecart} j"
+    variation = (f'<div class="pvar"><b>{_kg(kg_der - serie[0][1], True)} kg</b> '
+                 f'en {(d_der - serie[0][0]).days} j</div>' if len(serie) > 1 else "")
+
+    # Courbe : x = date sur toute la période, y = poids (marge de 0,5 kg)
+    l, h, mx, my = LARGEUR_SANTE, 110, 8, 10
+    bas, haut = min(k for _, k in serie) - 0.5, max(k for _, k in serie) + 0.5
+    debut = today - timedelta(days=jours)
+    pt = lambda d, k: (mx + (l - 2 * mx) * (d - debut).days / jours,
+                       my + (h - 2 * my) * (haut - k) / (haut - bas))
+    pts = [pt(d, k) for d, k in serie]
+    ligne = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    points = "".join(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="#000"/>' for x, y in pts[:-1])
+    xd, yd = pts[-1]
+    svg = (f'<svg class="pcourbe" width="{l}" height="{h}" viewBox="0 0 {l} {h}">'
+           f'<line x1="0" y1="{h - 1}" x2="{l}" y2="{h - 1}" stroke="#000" stroke-width="2"/>'
+           f'<polyline points="{ligne}" fill="none" stroke="#000" stroke-width="4" '
+           f'stroke-linejoin="round" stroke-linecap="round"/>{points}'
+           f'<circle cx="{xd:.1f}" cy="{yd:.1f}" r="9" fill="#000" stroke="#fff" stroke-width="3"/></svg>')
+    kgs = [k for _, k in serie]
+    if len(serie) < 2:  # une seule pesée : pas de courbe
+        svg = legende = ""
+    else:
+        legende = (f'<div class="plegende"><span>{debut.day} {MOIS_COURTS[debut.month - 1]}</span>'
+                   f'<span>{_kg(min(kgs))} – {_kg(max(kgs))} kg</span><span>auj.</span></div>')
+    return f"""<div class="poids">
+      <h2>Poids <small>{jours} j</small></h2>
+      <div class="pnow"><b>{_kg(kg_der)}</b> kg</div>
+      {variation}<div class="pquand">Pesée {quand}</div>
+      {svg}{legende}
+    </div>"""
+
+
+def _milliers(n):
+    return f"{round(n):,}".replace(",", "\u202f")
+
+
+def _bloc_activite(act, today):
+    """Pas et km d'aujourd'hui + barres des pas sur 7 jours. act = [(date, pas, km)]."""
+    if not act:
+        return ""
+    _, pas_auj, km_auj = act[-1]
+    passes = [p for _, p, _ in act[:-1] if p > 0]  # jours complets, avec des données
+    moy = sum(passes) / len(passes) if passes else None
+    l, h, haut_txt = LARGEUR_SANTE, 100, 24
+    pmax = max([p for _, p, _ in act] + [1])
+    pas_x = l / len(act)
+    barres = ""
+    for i, (d, p, _) in enumerate(act):
+        bh = (h - haut_txt - 4) * p / pmax
+        x, y = i * pas_x + 6, h - haut_txt - bh
+        auj = i == len(act) - 1
+        barres += (f'<rect x="{x:.1f}" y="{y:.1f}" width="{pas_x - 12:.1f}" height="{bh:.1f}" '
+                   + ('fill="#fff" stroke="#000" stroke-width="4"/>' if auj else 'fill="#000"/>')
+                   + f'<text x="{x + (pas_x - 12) / 2:.1f}" y="{h - 2}" text-anchor="middle" '
+                   f'font-size="20" font-weight="{800 if auj else 500}">{JOURS_COURTS[d.weekday()][0]}</text>')
+    if moy:
+        ym = h - haut_txt - (h - haut_txt - 4) * moy / pmax
+        barres += (f'<line x1="0" y1="{ym:.1f}" x2="{l}" y2="{ym:.1f}" stroke="#000" '
+                   'stroke-width="2" stroke-dasharray="8 6"/>')
+    return f"""<div class="activite">
+      <h2 class="sub">Activité</h2>
+      <div class="actpas"><b>{_milliers(pas_auj)}</b> pas</div>
+      <div class="actkm">{_kg(km_auj)} km aujourd’hui</div>
+      <svg class="actbarres" width="{l}" height="{h}" viewBox="0 0 {l} {h}">{barres}</svg>
+      {f'<div class="plegende"><span>- - - moy. {_milliers(moy)} pas/j</span></div>' if moy else ""}
+    </div>"""
+
+
 # Supprime les éléments qui débordent et affiche « + N autres ».
 FIT_JS = """
 document.querySelectorAll('[data-fit]').forEach(box => {
@@ -120,19 +209,21 @@ document.querySelectorAll('[data-fit]').forEach(box => {
 """
 
 
-def build_html(meteo, data, now):
+def build_html(meteo, data, now, sante=None):
+    sante = sante or {}
     today = now.date()
+    bloc_sante = _bloc_poids(sante.get("poids"), today) + _bloc_activite(sante.get("activite"), today)
+    colonnes = f"1fr {COL_COURSES}px" + (f" {COL_SANTE}px" if bloc_sante else "")
     return f"""<!doctype html><html lang="fr"><head><meta charset="utf-8"><style>
 * {{ margin:0; padding:0; box-sizing:border-box; }}
 html,body {{ width:{WIDTH}px; height:{HEIGHT}px; background:#fff; color:#000; overflow:hidden;
   font-family:"Inter","DejaVu Sans",sans-serif; -webkit-font-smoothing:none; }}
-body {{ padding:44px 52px 36px; display:flex; flex-direction:column; }}
-header {{ display:flex; justify-content:space-between; align-items:baseline;
-  border-bottom:6px solid #000; padding-bottom:16px; }}
+body {{ padding:40px 52px 32px; display:flex; flex-direction:column; }}
+header {{ display:flex; justify-content:space-between; align-items:baseline; padding-bottom:10px; }}
 header h1 {{ font-size:54px; font-weight:800; letter-spacing:-1px; }}
-header .city {{ font-size:30px; font-weight:500; }}
-main {{ flex:1; min-height:0; display:grid; grid-template-columns:380px 1fr 330px; padding-top:26px; }}
-main > section {{ min-height:0; display:flex; flex-direction:column; padding:0 36px; }}
+header .city {{ font-size:28px; font-weight:500; }}
+main {{ flex:1; min-height:0; display:grid; grid-template-columns:{colonnes}; padding-top:24px; }}
+main > section {{ min-height:0; display:flex; flex-direction:column; padding:0 {MARGE_COL}px; }}
 main > section:first-child {{ padding-left:0; }}
 main > section:last-child {{ padding-right:0; }}
 main > section + section {{ border-left:3px solid #000; }}
@@ -143,24 +234,24 @@ h2.sub {{ margin-top:22px; padding-top:18px; border-top:3px solid #000; }}
 .more {{ font-size:24px; font-weight:600; margin-top:6px; }}
 .fit {{ min-height:0; overflow:hidden; }}
 .fit-today {{ flex:0 1 auto; max-height:330px; }}
-.fit-week, section:last-child .fit {{ flex:1; }}
+.fit-week, .col-courses .fit {{ flex:1; }}
 ul {{ list-style:none; }}
-/* météo */
-.now {{ display:flex; align-items:center; gap:14px; margin-top:-8px; }}
-.big {{ font-size:128px; font-weight:800; letter-spacing:-5px; line-height:1; }}
-.nowinfo {{ font-size:25px; font-weight:500; line-height:1.4; }}
-.nowinfo b {{ display:block; font-size:34px; font-weight:800; }}
-.minmax {{ font-size:27px; font-weight:600; padding:12px 0; margin:14px 0 4px;
-  border-top:3px solid #000; border-bottom:3px solid #000; }}
-.mrow {{ display:grid; grid-template-columns:110px 70px 1fr 120px; align-items:center;
-  height:84px; border-bottom:2px solid #000; }}
-.mrow:last-child {{ border-bottom:none; }}
-.mday {{ font-size:32px; font-weight:800; }}
-.mday small {{ font-size:22px; font-weight:500; margin-left:6px; }}
-.mrain {{ font-size:23px; font-weight:700; text-align:right; padding-right:8px; }}
-.mtemp {{ text-align:right; font-size:32px; }}
-.mtemp b {{ font-weight:800; }}
-.mtemp span {{ font-size:27px; margin-left:10px; }}
+/* météo : bandeau sous la date */
+.meteo {{ display:flex; align-items:center; justify-content:space-between; gap:40px;
+  border-top:6px solid #000; border-bottom:3px solid #000; padding:14px 0; }}
+.auj {{ display:flex; align-items:center; gap:14px; }}
+.big {{ font-size:92px; font-weight:800; letter-spacing:-4px; line-height:1; }}
+.ajinfo {{ font-size:24px; font-weight:600; line-height:1.3; margin-left:10px; }}
+.ajinfo b {{ display:block; font-size:32px; font-weight:800; }}
+.ajinfo .ajsmall {{ font-size:21px; font-weight:500; }}
+.semaine {{ display:flex; }}
+.mj {{ width:104px; text-align:center; }}
+.mj + .mj {{ border-left:2px solid #000; }}
+.mj svg {{ display:block; margin:2px auto; }}
+.mjnom {{ font-size:22px; font-weight:800; }}
+.mjtemp {{ font-size:21px; }}
+.mjtemp b {{ font-weight:800; }}
+.mjpluie {{ font-size:17px; font-weight:700; height:20px; }}
 /* tâches */
 .today li {{ display:flex; gap:16px; align-items:flex-start; font-size:34px; font-weight:600;
   line-height:1.2; padding:9px 0; }}
@@ -178,14 +269,26 @@ ul {{ list-style:none; }}
 /* courses */
 .courses li {{ display:flex; gap:14px; align-items:center; font-size:30px; line-height:1.2; padding:7px 0; }}
 .courses .box {{ width:26px; height:26px; margin:0; }}
-footer {{ font-size:20px; text-align:right; margin-top:10px; }}
+/* santé */
+.pnow {{ font-size:26px; font-weight:600; line-height:1; }}
+.pnow b {{ font-size:60px; font-weight:800; letter-spacing:-2px; }}
+.pvar {{ font-size:22px; margin-top:8px; }}
+.pvar b {{ font-size:26px; font-weight:800; }}
+.pquand {{ font-size:20px; margin:2px 0 10px; }}
+.pcourbe, .actbarres {{ display:block; }}
+.plegende {{ display:flex; justify-content:space-between; font-size:19px; margin-top:6px; }}
+.actpas {{ font-size:26px; font-weight:700; line-height:1; }}
+.actpas b {{ font-size:60px; font-weight:800; letter-spacing:-2px; }}
+.actkm {{ font-size:22px; margin:6px 0 12px; }}
+footer {{ font-size:20px; text-align:right; margin-top:8px; }}
 </style></head><body>
 <header><h1>{JOURS[now.weekday()]} {now.day} {MOIS[now.month - 1]}</h1>
   <div class="city">{e(CITY)}</div></header>
+{_bloc_meteo(meteo)}
 <main>
-  <section>{_bloc_meteo(meteo)}</section>
   <section>{_bloc_taches(data, today)}</section>
-  <section>{_bloc_courses(data)}</section>
+  <section class="col-courses">{_bloc_courses(data)}</section>
+  {f"<section>{bloc_sante}</section>" if bloc_sante else ""}
 </main>
 <footer>Mis à jour à {now:%H:%M}</footer>
 <script>{FIT_JS}</script>
