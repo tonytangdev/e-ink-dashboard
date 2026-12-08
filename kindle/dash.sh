@@ -37,6 +37,8 @@ init() {
   fi
 
   echo "Starting dashboard with $REFRESH_SCHEDULE refresh..."
+  [ -n "$WIFI_ESSID" ] || WIFI_ESSID=$(current_essid)
+  echo "Wi-Fi network: ${WIFI_ESSID:-(unknown, set WIFI_ESSID in local/env.sh)}"
 
   if [ -x /etc/init.d/framework ]; then
     /etc/init.d/framework stop
@@ -62,33 +64,88 @@ prepare_sleep() {
   num_refresh=$FULL_DISPLAY_REFRESH_RATE
 }
 
-# Attend que le Wi-Fi soit associé (wifid) et que le réseau réponde, $1 secondes max.
+# Lance une commande avec une limite de $1 secondes : sur Paperwhite, les
+# appels lipc vers un wifid en vrac peuvent bloquer très longtemps.
+with_timeout() {
+  limit=$1
+  shift
+  out_file=/tmp/dash-timeout.$$
+  "$@" >"$out_file" 2>/dev/null &
+  cmd_pid=$!
+  (sleep "$limit" && kill "$cmd_pid") >/dev/null 2>&1 &
+  killer_pid=$!
+  wait "$cmd_pid" 2>/dev/null
+  status=$?
+  kill "$killer_pid" 2>/dev/null
+  wait "$killer_pid" 2>/dev/null
+  cat "$out_file" 2>/dev/null
+  rm -f "$out_file"
+  return $status
+}
+
+wifi_state() {
+  with_timeout 5 lipc-get-prop -s com.lab126.wifid cmState
+}
+
+# Réseau Wi-Fi courant (au lancement, la Kindle est encore connectée).
+current_essid() {
+  essid=$(with_timeout 5 wpa_cli -i wlan0 status | sed -n 's/^ssid=//p')
+  [ -n "$essid" ] || essid=$(with_timeout 5 iwgetid -r)
+  echo "$essid"
+}
+
+wireless_enable() {
+  with_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"
+  with_timeout 5 lipc-set-prop -i com.lab126.wifid enable "$1"
+}
+
+# Demande la connexion au réseau connu, comme KOReader (état READY = Wi-Fi
+# allumé mais connecté à rien, personne ne le relance quand l'interface est arrêtée).
+wifi_connect() {
+  with_timeout 5 lipc-set-prop -s com.lab126.wifid scan ""
+  sleep 3
+  if [ -n "$WIFI_ESSID" ]; then
+    echo "  ensureConnection wifi:$WIFI_ESSID"
+    with_timeout 5 lipc-set-prop -s com.lab126.cmd ensureConnection "wifi:$WIFI_ESSID"
+  fi
+}
+
+# Attend que le Wi-Fi soit associé et que le réseau réponde, $1 secondes max
+# (temps réel, pas un nombre d'essais : chaque essai peut être lent).
 wait_wifi() {
-  i=0
-  while [ "$i" -lt "$1" ]; do
-    if [ "$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] &&
-      ping -c 1 -W 2 "$WIFI_TEST_IP" >/dev/null 2>&1; then
+  deadline=$(($(date +%s) + $1))
+  last=""
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    state=$(wifi_state)
+    [ "$state" != "$last" ] && echo "  wifid: ${state:-(vide)} (+$(($1 - deadline + $(date +%s)))s)" && last=$state
+    if [ "$state" = CONNECTED ] && with_timeout 4 ping -c 1 -W 2 "$WIFI_TEST_IP" >/dev/null 2>&1; then
       return 0
     fi
-    i=$((i + 1))
-    sleep 1
+    sleep 2
   done
   return 1
 }
 
 # Interface arrêtée, personne ne relance le Wi-Fi au réveil de la veille
-# sur Paperwhite : on le réactive, puis on redémarre wifid s'il ne revient pas.
+# sur Paperwhite. On ne touche pas à wifid (« enable 0 » le laisse en NA) :
+# on active le sans-fil, puis on le coupe/rallume s'il ne revient pas.
 wifi_up() {
-  lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
-  wait_wifi 30 && { echo "Wi-Fi connected"; return 0; }
+  wireless_enable 1
+  wait_wifi 45 && { echo "Wi-Fi connected"; return 0; }
 
-  echo "Wi-Fi down ($(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)), restarting wifid"
-  lipc-set-prop com.lab126.wifid enable 0 2>/dev/null
+  echo "No network yet ($(wifi_state)), asking for a connection"
+  wifi_connect
+  wait_wifi 45 && { echo "Wi-Fi connected after ensureConnection"; return 0; }
+
+  echo "Wi-Fi still down ($(wifi_state)), toggling wireless"
+  wireless_enable 0
   sleep 3
-  lipc-set-prop com.lab126.wifid enable 1 2>/dev/null
-  wait_wifi 60 && { echo "Wi-Fi connected after restart"; return 0; }
+  wireless_enable 1
+  sleep 5
+  wifi_connect
+  wait_wifi 45 && { echo "Wi-Fi connected after toggle"; return 0; }
 
-  echo "Couldn't connect to Wi-Fi ($(lipc-get-prop com.lab126.wifid cmState 2>/dev/null))"
+  echo "Couldn't connect to Wi-Fi ($(wifi_state))"
   return 1
 }
 
@@ -135,11 +192,20 @@ next_wakeup() {
 rtc_sleep() {
   duration=$1
 
+  # Réveil trop proche (ou déjà passé) : une alarme dans le passé n'est pas
+  # prise, et la Kindle dormirait pour toujours. On attend sans veille.
+  if [ -z "$duration" ] || [ "$duration" -lt 60 ]; then
+    echo "Next wakeup too close (${duration:-?}s), waiting without suspend"
+    sleep "${duration:-60}"
+    return
+  fi
+
   if [ "$DEBUG" = true ]; then
     sleep "$duration"
     return
   fi
 
+  alarm_set=false
   if [ -e "$OLD_RTC" ]; then
     # Kindle 4 NT
     # shellcheck disable=SC2039
@@ -153,8 +219,15 @@ rtc_sleep() {
       wake_at=$(($(cat "$rtc_dir/since_epoch") + duration))
       echo 0 >"$alarm"
       echo "$wake_at" >"$alarm"
-      echo "RTC $(cat "$rtc_dir/name"): wakealarm=$(cat "$alarm")"
+      set_to=$(cat "$alarm")
+      echo "RTC $(cat "$rtc_dir/name"): wakealarm=$set_to"
+      [ -n "$set_to" ] && alarm_set=true
     done
+    if [ "$alarm_set" != true ]; then
+      echo "No RTC alarm set, sleeping ${duration}s without suspend"
+      sleep "$duration"
+      return
+    fi
   fi
 
   if ! echo "mem" >/sys/power/state; then

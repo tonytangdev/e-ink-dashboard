@@ -9,6 +9,10 @@ export DASH_URL=${DASH_URL:-"http://IP-DU-PC:8080/dash.png"}
 # IP pingée pour savoir si le Wi-Fi est revenu après la veille
 export WIFI_TEST_IP=${WIFI_TEST_IP:-1.1.1.1}
 
+# Réseau Wi-Fi à rejoindre au réveil. Vide = celui sur lequel la Kindle
+# est connectée au lancement du dashboard.
+export WIFI_ESSID=${WIFI_ESSID:-""}
+
 # Quand rafraîchir (format cron, heure de TIMEZONE).
 # Toutes les heures de 6 h à 22 h ; la nuit, la Kindle dort jusqu'à 6 h.
 export REFRESH_SCHEDULE=${REFRESH_SCHEDULE:-"0 6-22 * * *"}
