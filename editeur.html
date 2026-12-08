@@ -86,6 +86,8 @@
   .cal-grille button.auj { box-shadow: inset 0 0 0 1.5px var(--encre); font-weight: 700; }
   .cal-grille button[aria-pressed=true] { background: var(--encre); color: #fff; font-weight: 700; }
 
+  input.pastille { font-family: inherit; color: inherit; min-height: 36px; }
+  input.pastille[aria-pressed=true]::-webkit-calendar-picker-indicator { filter: invert(1); }
   .rrule { margin: 10px 16px 0; display: flex; }
   .rrule input { flex: 1; min-width: 0; border: 1.5px solid var(--trait); border-radius: 11px; padding: 10px 12px;
     font: 14.5px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; outline: 0; }
@@ -221,6 +223,10 @@
     <div class="aide" id="aide" hidden>Règle iCalendar (RFC 5545). La date choisie est la première occurrence.
       Ex. <code>FREQ=MONTHLY;BYDAY=-1FR</code> dernier vendredi,
       <code>FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270630</code>.</div>
+    <div id="ech-bloc">
+      <div class="lbl">Échéance <span id="ech-txt"></span></div>
+      <div class="pastilles" id="echs"></div>
+    </div>
     <div class="apercu" id="apercu"></div>
     <div class="actions">
       <button type="button" class="btn danger" id="supprimer" hidden>Supprimer</button>
@@ -339,7 +345,28 @@ function repetitions(dateIso) {
   return reps;
 }
 
-const form = { date: "", rep: "aucune", perso: "", calMois: null, edition: null };
+const form = { date: "", rep: "aucune", perso: "", calMois: null, edition: null, echeance: null };
+
+// Échéances proposées à partir de la date choisie
+function finDuMois(s) { const d = versDate(s); return iso(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12)); }
+function dessinerEcheance() {
+  const bloc = $("ech-bloc");
+  bloc.hidden = !!rruleCourante() || form.rep === "perso";  // pas d'échéance sur une tâche récurrente
+  if (form.echeance && form.echeance < form.date) form.echeance = null;
+  $("ech-txt").textContent = form.echeance ? maj1(jourLong(form.echeance)) : "";
+  const choix = [
+    { label: "Aucune", val: null },
+    { label: "Dans 3 jours", val: ajoute(form.date, 3) },
+    { label: "Dans 1 semaine", val: ajoute(form.date, 7) },
+    { label: "Fin du mois", val: finDuMois(form.date) },
+  ];
+  const connue = choix.some(c => c.val === form.echeance);
+  const autre = el("input", { type: "date", class: "pastille", min: form.date, "aria-label": "Autre date d’échéance",
+    "aria-pressed": !connue, value: connue ? "" : form.echeance || "" });
+  autre.onchange = () => { form.echeance = autre.value && autre.value >= form.date ? autre.value : null; dessinerEcheance(); };
+  $("echs").replaceChildren(...choix.map(c => el("button", { type: "button", class: "pastille",
+    "aria-pressed": c.val === form.echeance, onclick: () => { form.echeance = c.val; dessinerEcheance(); } }, c.label)), autre);
+}
 
 function rruleCourante() {
   if (form.rep === "perso") return form.perso.trim();
@@ -390,6 +417,7 @@ function dessinerComposer() {
   $("supprimer").hidden = !edition;
   $("supprimer").textContent = edition && vue.taches[form.edition]?.rrule ? "Supprimer la série" : "Supprimer";
 
+  dessinerEcheance();
   apercu();
 }
 
@@ -457,7 +485,7 @@ $("t-texte").oninput = majBoutons;
 $("t-rrule").oninput = e => { form.perso = e.target.value; dessinerComposer(); };
 
 function reinitialiser() {
-  Object.assign(form, { date: auj(), rep: "aucune", perso: "", edition: null });
+  Object.assign(form, { date: auj(), rep: "aucune", perso: "", edition: null, echeance: null });
   $("t-texte").value = ""; $("cal").hidden = true;
   dessinerComposer();
 }
@@ -468,6 +496,7 @@ $("composer").onsubmit = async e => {
   if (!texte || !apercuOk) return;
   const rrule = rruleCourante();
   const t = { texte, date: form.date };
+  if (!rrule && form.echeance) t.echeance = form.echeance;
   const taches = copieT();
   if (form.edition !== null) {
     const ancien = taches[form.edition];
@@ -495,7 +524,7 @@ function ouvrirFeuille(i = null) {
   if (i !== null) {
     const t = vue.taches[i];
     if (!t) return;
-    Object.assign(form, { edition: i, avant: JSON.stringify(t), date: t.date || auj() });
+    Object.assign(form, { edition: i, avant: JSON.stringify(t), date: t.date || auj(), echeance: t.echeance || null });
     if (t.rrule) {
       const r = repetitions(form.date).find(x => x.rrule === t.rrule);
       if (r) form.rep = r.id; else { form.rep = "perso"; form.perso = t.rrule; }
@@ -538,7 +567,13 @@ function basculer(o) {
 function itemTache(o, { sousTexte } = {}) {
   const rec = o.recurrente ? vue.recurrentes.find(r => r.i === o.i) : null;
   const meta = [];
-  if (o.retard) meta.push(el("span", { class: "rouge" }, `En retard · prévu ${jourCourt(o.date).toLowerCase()}`));
+  if (o.retard) meta.push(el("span", { class: "rouge" }, o.echeance
+    ? `Échéance dépassée · ${jourCourt(o.echeance).toLowerCase()}`
+    : `En retard · prévu ${jourCourt(o.date).toLowerCase()}`));
+  else if (o.echeance && !o.fait) {
+    if (o.date < auj()) meta.push(el("span", {}, `Prévu ${jourCourt(o.date).toLowerCase()}`));
+    meta.push(el("span", { class: ecart(o.echeance) <= 0 ? "rouge" : "" }, `Échéance : ${jourCourt(o.echeance).toLowerCase()}`));
+  }
   if (sousTexte) meta.push(el("span", {}, sousTexte));
   if (rec) meta.push(el("span", {}, "↻ " + rec.description));
   return el("li", { class: "item" + (o.fait ? " fait" : "") },

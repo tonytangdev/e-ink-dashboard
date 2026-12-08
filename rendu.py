@@ -3,12 +3,12 @@
 import html
 import io
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-from donnees import taches_par_jour
+from donnees import echeances_lointaines, taches_par_jour
 from meteo import icon, label
 
 # Kindle Paperwhite 4 : 1072 x 1448 en portrait -> 1448 x 1072 en paysage.
@@ -68,6 +68,37 @@ def _texte(x):
     return e(x["texte"]) + (RECUR if x.get("recurrente") else "")
 
 
+def _echeance(x, today):
+    """Étiquette de date limite ; pleine (noire) quand c'est aujourd'hui ou dépassé."""
+    if not x.get("echeance") or x.get("fait"):
+        return ""
+    d = date.fromisoformat(x["echeance"])
+    n = (d - today).days
+    if n < 0:
+        txt = "échéance dépassée"
+    elif n == 0:
+        txt = "pour aujourd’hui"
+    elif n == 1:
+        txt = "pour demain"
+    elif n < 7:
+        txt = f"pour {JOURS_COURTS[d.weekday()].lower()}. {d.day}"
+    else:
+        txt = f"pour le {d.day} {MOIS_COURTS[d.month - 1]}"
+        if d.year != today.year and n > 200:
+            txt += f" {d.year}"
+    return f' <em class="ech{" urgent" if n <= 0 else ""}">{txt}</em>'
+
+
+def _dans(iso, today):
+    """« dans 3 sem. », « dans 4 mois »."""
+    n = (datetime.fromisoformat(iso).date() - today).days
+    if n < 14:
+        return f"dans {n} j"
+    if n < 60:
+        return f"dans {round(n / 7)} sem."
+    return f"dans {round(n / 30.4)} mois"
+
+
 def _bloc_taches(data, today):
     groupes = ""
     for jour, taches in taches_par_jour(data, today):
@@ -76,7 +107,7 @@ def _bloc_taches(data, today):
         if not taches:
             continue
         nom = "Demain" if (jour - today).days == 1 else JOURS_COURTS[jour.weekday()]
-        items = "".join(f'<li data-item>{_texte(x)}</li>' for x in taches)
+        items = "".join(f'<li data-item>{_texte(x)}{_echeance(x, today)}</li>' for x in taches)
         groupes += f"""<div class="grp" data-group>
           <div class="gday">{nom}<small>{jour.day}</small></div><ul>{items}</ul></div>"""
 
@@ -85,17 +116,31 @@ def _bloc_taches(data, today):
         items = "".join(
             f'<li data-item class="{"fait" if x.get("fait") else ""}">'
             f'<span class="box">{"✓" if x.get("fait") else ""}</span>'
-            f'<span>{_texte(x)}{" <em>en retard</em>" if x.get("retard") else ""}</span></li>'
+            f'<span>{_texte(x)}{" <em>en retard</em>" if x.get("retard") and not x.get("echeance") else ""}'
+            f'{_echeance(x, today)}</span></li>'
             for x in auj)
         today_html = f'<ul class="today">{items}</ul>'
     else:
         today_html = '<div class="vide">Rien de prévu aujourd’hui</div>'
 
+    # Échéances prévues au-delà de la semaine : sinon invisibles jusqu'à leur date
+    loin = echeances_lointaines(data, today)
+    loin_html = ""
+    if loin:
+        items = ""
+        for x in loin:
+            d = date.fromisoformat(x["echeance"])
+            an = f" {d.year}" if d.year != today.year and (d - today).days > 200 else ""
+            items += (f'<li data-item><b>{d.day} {MOIS_COURTS[d.month - 1]}{an}</b>'
+                      f'<span>{_texte(x)}</span><small>{_dans(x["echeance"], today)}</small></li>')
+        loin_html = f"""<div class="echeances"><div class="ech-titre">Échéances à venir</div>
+    <div class="fit fit-ech" data-fit><ul class="ech-liste">{items}</ul></div></div>"""
+
     return f"""
     <h2>Aujourd’hui</h2>
     <div class="fit fit-today" data-fit>{today_html}</div>
     <h2 class="sub">Cette semaine</h2>
-    <div class="fit fit-week" data-fit>{groupes or '<div class="vide">Rien de prévu</div>'}</div>"""
+    <div class="fit fit-week" data-fit>{groupes or '<div class="vide">Rien de prévu</div>'}</div>{loin_html}"""
 
 
 def _bloc_courses(data):
@@ -253,6 +298,15 @@ h2.sub {{ margin-top:22px; padding-top:18px; border-top:3px solid #000; }}
 .fit {{ min-height:0; overflow:hidden; }}
 .fit-today {{ flex:0 1 auto; max-height:330px; }}
 .fit-week, .col-courses .fit {{ flex:1; }}
+/* échéances au-delà de la semaine : bas de la colonne, 3 lignes au plus */
+.echeances {{ flex:none; border-top:3px solid #000; padding-top:10px; margin-top:8px; }}
+.ech-titre {{ font-size:22px; font-weight:800; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px; }}
+.fit-ech {{ max-height:116px; }}
+.ech-liste li {{ display:grid; grid-template-columns:150px 1fr auto; gap:10px; align-items:baseline;
+  font-size:26px; line-height:1.2; padding:2px 0; }}
+.ech-liste li b {{ font-weight:800; white-space:nowrap; }}
+.ech-liste li span {{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+.ech-liste small {{ font-size:21px; font-weight:600; white-space:nowrap; }}
 ul {{ list-style:none; }}
 /* météo : bandeau sous la date */
 .meteo {{ display:flex; align-items:center; justify-content:space-between; gap:40px;
@@ -276,6 +330,9 @@ ul {{ list-style:none; }}
 .today li.fait {{ font-weight:400; text-decoration:line-through; }}
 .today em {{ font-style:normal; font-size:22px; font-weight:700; border:2px solid #000;
   padding:1px 8px; margin-left:10px; vertical-align:middle; white-space:nowrap; }}
+.grp em {{ font-style:normal; font-size:19px; font-weight:700; border:2px solid #000;
+  padding:0 6px; margin-left:8px; vertical-align:middle; white-space:nowrap; }}
+em.urgent {{ background:#000; color:#fff; }}
 .box {{ flex:none; width:32px; height:32px; border:3px solid #000; margin-top:3px;
   display:inline-flex; align-items:center; justify-content:center; font-size:24px; font-weight:800; }}
 .grp {{ display:grid; grid-template-columns:150px 1fr; padding:9px 0; border-bottom:2px solid #000; }}

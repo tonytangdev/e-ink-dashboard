@@ -4,13 +4,16 @@ Format de data.json :
 {
   "courses": [{"texte": "Lait", "fait": false}],
   "taches": [
-    {"texte": "Appeler le garage", "date": "2026-12-07", "fait": false},
+    {"texte": "Appeler le garage", "date": "2026-12-07", "fait": false,
+     "echeance": "2026-12-11"},
     {"texte": "Sortir les poubelles", "date": "2026-12-07",
      "rrule": "FREQ=WEEKLY;BYDAY=MO,TH", "faits": ["2026-12-07"]}
   ]
 }
 
-- Tâche simple : "date" (vide = aujourd'hui) et "fait".
+- Tâche simple : "date" (vide = aujourd'hui), "fait" et, optionnelle, "echeance"
+  (date limite, >= date). Passée sa date, une tâche avec échéance reste dans
+  « aujourd'hui » et n'est « en retard » qu'une fois l'échéance dépassée.
 - Tâche récurrente : "rrule" (RFC 5545, ex. FREQ=WEEKLY;INTERVAL=2), "date" = DTSTART
   (première occurrence), "faits" = dates des occurrences cochées.
   Une occurrence récurrente manquée ne reste pas « en retard » : elle disparaît
@@ -216,7 +219,16 @@ def _nettoyer_tache(t, today):
         raise DonneesInvalides(f"Date invalide pour « {texte} »") from None
     rrule = normaliser_rrule(t.get("rrule"))
     if not rrule:
-        return {"texte": texte, "date": d.isoformat() if d else None, "fait": bool(t.get("fait"))}
+        propre = {"texte": texte, "date": d.isoformat() if d else None, "fait": bool(t.get("fait"))}
+        if t.get("echeance"):
+            try:
+                ech = date.fromisoformat(t["echeance"])
+            except (TypeError, ValueError):
+                raise DonneesInvalides(f"Échéance invalide pour « {texte} »") from None
+            if d and ech < d:
+                raise DonneesInvalides(f"L’échéance de « {texte} » est avant sa date")
+            propre["echeance"] = ech.isoformat()
+        return propre
     d = d or today
     verifier_rrule(rrule, d)
     limite = (today - timedelta(days=GARDER_FAITS_JOURS)).isoformat()
@@ -253,8 +265,9 @@ def taches_par_jour(data, today, nb_jours=7, garder_faits=False):
     """[(date, [occurrences]), ...] pour aujourd'hui + nb_jours suivants.
 
     Occurrence : {"i": index dans data["taches"], "texte", "date", "fait",
-                  "recurrente", "retard"}.
-    - Tâche simple passée et non faite -> remonte dans aujourd'hui, "retard".
+                  "recurrente", "retard", "echeance"}.
+    - Tâche simple passée et non faite -> remonte dans aujourd'hui, "retard"
+      (avec échéance : "retard" seulement si l'échéance est dépassée).
     - Les occurrences faites ne sont gardées que pour aujourd'hui (barrées).
     """
     fin = today + timedelta(days=nb_jours)
@@ -266,7 +279,8 @@ def taches_par_jour(data, today, nb_jours=7, garder_faits=False):
         jours[d].append(occ)
 
     for i, t in enumerate(data["taches"]):
-        base = {"i": i, "texte": t["texte"], "recurrente": bool(t.get("rrule")), "retard": False}
+        base = {"i": i, "texte": t["texte"], "recurrente": bool(t.get("rrule")), "retard": False,
+                "echeance": t.get("echeance")}
         if t.get("rrule"):
             try:
                 dates = regle(t).between(datetime.combine(today, time()),
@@ -282,13 +296,26 @@ def taches_par_jour(data, today, nb_jours=7, garder_faits=False):
             occ = {**base, "date": d.isoformat(), "fait": bool(t.get("fait"))}
             if d < today:
                 if not occ["fait"]:
-                    jours[today].append({**occ, "retard": True})
+                    retard = not t.get("echeance") or t["echeance"] < today.isoformat()
+                    jours[today].append({**occ, "retard": retard})
             elif d <= fin:
                 ajouter(d, occ)
 
     for liste in jours.values():
-        liste.sort(key=lambda o: (o["fait"], not o["retard"], o["i"]))
+        liste.sort(key=lambda o: (o["fait"], not o["retard"], o["echeance"] or "9999", o["i"]))
     return list(jours.items())
+
+
+def echeances_lointaines(data, today, nb_jours=7):
+    """Tâches à faire avec échéance, prévues après la fenêtre de taches_par_jour
+    (donc absentes de l'agenda), triées par échéance."""
+    fin = (today + timedelta(days=nb_jours)).isoformat()
+    out = [{"i": i, "texte": t["texte"], "date": t["date"], "echeance": t["echeance"],
+            "fait": False, "recurrente": False, "retard": False}
+           for i, t in enumerate(data["taches"])
+           if not t.get("rrule") and not t.get("fait") and t.get("echeance")
+           and t.get("date") and t["date"] > fin]
+    return sorted(out, key=lambda o: (o["echeance"], o["i"]))
 
 
 def recurrentes(data, today):
@@ -314,7 +341,7 @@ def vue_editeur(data, today, nb_jours=7):
               for d, items in taches_par_jour(data, today, nb_jours, garder_faits=True)]
     fin = (today + timedelta(days=nb_jours)).isoformat()
     plus_tard = [{"i": i, "texte": t["texte"], "date": t["date"], "fait": t.get("fait", False),
-                  "recurrente": False, "retard": False}
+                  "recurrente": False, "retard": False, "echeance": t.get("echeance")}
                  for i, t in enumerate(data["taches"])
                  if not t.get("rrule") and t.get("date") and t["date"] > fin]
     plus_tard.sort(key=lambda o: o["date"])
@@ -331,13 +358,17 @@ def mock(today):
         "taches": [
             {"texte": "Payer la facture EDF", "date": d(-2), "fait": False},
             {"texte": "Appeler le garage", "date": d(0), "fait": False},
+            {"texte": "Déclaration d’impôts", "date": d(-3), "fait": False, "echeance": d(3)},
+            {"texte": "Renvoyer le colis", "date": d(-1), "fait": False, "echeance": d(0)},
             {"texte": "Sortir les poubelles", "date": d(-7), "rrule": "FREQ=WEEKLY;BYDAY=MO,TH",
              "faits": [d(0)]},
             {"texte": "Arroser les plantes", "date": d(0), "rrule": "FREQ=DAILY;INTERVAL=3", "faits": []},
             {"texte": "Répondre à Julie", "date": None, "fait": False},
             {"texte": "Dentiste 14h30", "date": d(1), "fait": False},
-            {"texte": "Rendre les livres", "date": d(2), "fait": False},
+            {"texte": "Rendre les livres", "date": d(2), "fait": False, "echeance": d(5)},
             {"texte": "Cadeau anniversaire maman", "date": d(4), "fait": False},
             {"texte": "Déjeuner famille", "date": d(6), "fait": False},
+            {"texte": "Renouveler le passeport", "date": d(80), "fait": False, "echeance": d(130)},
+            {"texte": "Bilan de la mutuelle", "date": d(20), "fait": False, "echeance": d(45)},
         ],
     }
