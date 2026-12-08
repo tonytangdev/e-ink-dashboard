@@ -62,9 +62,39 @@ prepare_sleep() {
   num_refresh=$FULL_DISPLAY_REFRESH_RATE
 }
 
+# Attend que le Wi-Fi soit associé (wifid) et que le réseau réponde, $1 secondes max.
+wait_wifi() {
+  i=0
+  while [ "$i" -lt "$1" ]; do
+    if [ "$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] &&
+      ping -c 1 -W 2 "$WIFI_TEST_IP" >/dev/null 2>&1; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  return 1
+}
+
+# Interface arrêtée, personne ne relance le Wi-Fi au réveil de la veille
+# sur Paperwhite : on le réactive, puis on redémarre wifid s'il ne revient pas.
+wifi_up() {
+  lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
+  wait_wifi 30 && { echo "Wi-Fi connected"; return 0; }
+
+  echo "Wi-Fi down ($(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)), restarting wifid"
+  lipc-set-prop com.lab126.wifid enable 0 2>/dev/null
+  sleep 3
+  lipc-set-prop com.lab126.wifid enable 1 2>/dev/null
+  wait_wifi 60 && { echo "Wi-Fi connected after restart"; return 0; }
+
+  echo "Couldn't connect to Wi-Fi ($(lipc-get-prop com.lab126.wifid cmState 2>/dev/null))"
+  return 1
+}
+
 refresh_dashboard() {
   echo "Refreshing dashboard"
-  "$DIR/wait-for-wifi.sh" "$WIFI_TEST_IP"
+  wifi_up
 
   "$FETCH_DASHBOARD_CMD" "$DASH_PNG"
   fetch_status=$?
