@@ -16,8 +16,9 @@ Format de data.json :
   « aujourd'hui » et n'est « en retard » qu'une fois l'échéance dépassée.
 - Tâche récurrente : "rrule" (RFC 5545, ex. FREQ=WEEKLY;INTERVAL=2), "date" = DTSTART
   (première occurrence), "faits" = dates des occurrences cochées.
-  Une occurrence récurrente manquée ne reste pas « en retard » : elle disparaît
-  le lendemain, sinon une tâche quotidienne s'empilerait.
+  Une occurrence récurrente manquée (non cochée) reste dans « aujourd'hui »,
+  « en retard », jusqu'à ce qu'on la coche ou que la suivante arrive : seule la
+  dernière occurrence passée est reportée, sinon une tâche quotidienne s'empilerait.
 """
 
 import json
@@ -268,6 +269,8 @@ def taches_par_jour(data, today, nb_jours=7, garder_faits=False):
                   "recurrente", "retard", "echeance"}.
     - Tâche simple passée et non faite -> remonte dans aujourd'hui, "retard"
       (avec échéance : "retard" seulement si l'échéance est dépassée).
+    - Tâche récurrente : sa dernière occurrence passée non cochée remonte dans
+      aujourd'hui, "retard", sauf s'il y a une occurrence aujourd'hui.
     - Les occurrences faites ne sont gardées que pour aujourd'hui (barrées).
     """
     fin = today + timedelta(days=nb_jours)
@@ -288,6 +291,17 @@ def taches_par_jour(data, today, nb_jours=7, garder_faits=False):
             except Exception:
                 continue
             faits = set(t.get("faits", []))
+            # Dernière occurrence passée non cochée : reportée tant qu'il n'y en a pas
+            # une nouvelle aujourd'hui (au-delà de GARDER_FAITS_JOURS, on ne sait plus).
+            if not (dates and dates[0].date() == today):
+                try:
+                    avant = regle(t).before(datetime.combine(today, time()))
+                except Exception:
+                    avant = None
+                if avant and (today - avant.date()).days <= GARDER_FAITS_JOURS \
+                        and avant.date().isoformat() not in faits:
+                    jours[today].append({**base, "date": avant.date().isoformat(),
+                                         "fait": False, "retard": True})
             for dt in dates:
                 d = dt.date()
                 ajouter(d, {**base, "date": d.isoformat(), "fait": d.isoformat() in faits})
